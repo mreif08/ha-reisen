@@ -172,3 +172,15 @@ dialog.light{width:min(980px,100%)}
 progress{width:100%;height:14px;accent-color:var(--p2)}
 input[type=date]{min-height:46px;padding:8px 12px;border:1.5px solid var(--line);border-radius:6px;background:var(--raise);width:100%}
 .modes li{gap:14px}.modes li>:last-child{text-align:right}
+
+.filmcard{display:grid;gap:12px;background:#0b1530;color:#edf2ff;padding:22px 20px;border-radius:6px;border-bottom:8px solid var(--ort)}
+.filmcard .btn{border-color:#edf2ff;color:#edf2ff;text-decoration:none}.filmcard .btn.main{background:var(--ort);border-color:var(--ort);color:#000}.filmcard .link,.filmcard .soft{color:#c3cfee}
+.dark .filmcard{background:#152348}
+.saved{display:grid;gap:8px}.saved video{width:100%;max-height:60dvh;background:#000;border-radius:4px}.saved .row{align-items:center}
+.cinema{width:100vw;max-width:none;height:100dvh;max-height:none;margin:0;border-radius:0;background:#000;color:#fff;overflow:hidden}
+.cinema canvas{position:absolute;inset:0;margin:auto;max-width:100%;max-height:100%;display:block}
+.cinema .bar{position:absolute;left:0;right:0;bottom:0;padding:40px 18px calc(18px + env(safe-area-inset-bottom));background:linear-gradient(#0000,#000d);display:grid;gap:10px;transition:opacity .3s}
+.cinema.run .bar{opacity:0}.cinema.run:hover .bar,.cinema .bar:focus-within{opacity:1}
+.cinema .btn{border-color:#fff;color:#fff}.cinema .btn.main{background:#fff;color:#000}.cinema input{width:100%;accent-color:#ffd800}
+@media(prefers-reduced-motion:reduce){.cinema .bar{transition:none}}
+input[type=file]:not([hidden]){font-weight:400;font-size:15px;max-width:100%}

@@ -18,6 +18,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 STATIC = Path(__file__).parents[1] / "static"
 IMG = DATA / "bilder"
+FILM = DATA / "filme"
+MAX_FILM = 600_000_000
 OWNER = re.compile(r"^((place|town|trip):\d+|frei)$")
 VISIT = re.compile(r"^(visit:\d+:\d+|trip:\d+)$")
 MODES = {"fuss", "rad", "auto", "bahn", "schiff", "flug"}
@@ -196,8 +198,65 @@ async def photo_delete(req):
     return web.json_response({"ok": True})
 
 
+@R.post("/api/film")
+async def film(req):
+    """Nimmt ein Video in Stücken von höchstens 8 MB an."""
+    e, q = req.app["engine"], req.query
+    try:
+        part, total, year = int(q["teil"]), int(q["von"]), int(q["year"])
+    except (KeyError, ValueError):
+        raise web.HTTPBadRequest()
+    if not re.fullmatch(r"[0-9a-f]{16}", q.get("id", "")) or q.get("art") not in ("mp4", "webm") or not 0 <= part < total <= 200:
+        raise web.HTTPBadRequest()
+    tmp, body = FILM / f"{q['id']}.teil", await req.read()
+    size = tmp.stat().st_size if tmp.exists() else 0
+    if part == 0:
+        size = 0
+        if not (body[4:8] == b"ftyp" or body[:4] == b"\x1a\x45\xdf\xa3"):
+            raise web.HTTPUnsupportedMediaType()
+    elif not tmp.exists():
+        raise web.HTTPConflict()
+    if size + len(body) > MAX_FILM:
+        tmp.unlink(missing_ok=True)
+        raise web.HTTPRequestEntityTooLarge(MAX_FILM, size + len(body))
+    with open(tmp, "wb" if part == 0 else "ab") as f:
+        f.write(body)
+    if part == total - 1:
+        name = f"{q['id']}.{q['art']}"
+        tmp.rename(FILM / name)
+        e.db.run("INSERT INTO films(file,name,year,size,created) VALUES(?,?,?,?,?)", name, re.sub(r"[^\w .-]", "", q.get("name", name))[:80], year, size + len(body), time.time())
+        e.rev += 1
+    return web.json_response({"ok": True})
+
+
+@R.delete(r"/api/film/{id:\d+}")
+async def film_delete(req):
+    e, k = req.app["engine"], int(req.match_info["id"])
+    r = e.db.one("SELECT file FROM films WHERE id=?", k)
+    if not r:
+        raise web.HTTPNotFound()
+    e.db.run("DELETE FROM films WHERE id=?", k)
+    (FILM / r["file"]).unlink(missing_ok=True)
+    e.rev += 1
+    return web.json_response({"ok": True})
+
+
+@R.get(r"/filme/{name:[0-9a-f]{16}\.(mp4|webm)}")
+async def film_file(req):
+    r = req.app["engine"].db.one("SELECT name FROM films WHERE file=?", req.match_info["name"])
+    if not r:
+        raise web.HTTPNotFound()
+    h = {"X-Content-Type-Options": "nosniff"}
+    if "laden" in req.query:
+        h["Content-Disposition"] = f'attachment; filename="{r["name"]}"'
+    return web.FileResponse(FILM / req.match_info["name"], headers=h)
+
+
 async def life(app):
     IMG.mkdir(parents=True, exist_ok=True)
+    FILM.mkdir(exist_ok=True)
+    for f in FILM.glob("*.teil"):     # abgebrochene Uploads
+        f.unlink()
     f = DATA / "options.json"
     options = json.loads(f.read_text()) if f.exists() else {}
     async with ClientSession() as s:

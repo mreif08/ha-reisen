@@ -331,6 +331,7 @@ class Engine:
         fav = Counter({p["id"]: len(p["visits"]) for p in out if p["kind"] != "stadt" and not p["hidden"]}).most_common(1)
         return {
             "rev": self.rev, "year": year, "years": self.years(), "preview": self.preview, "start": self.start, "now": now, "dark": self.dark, "error": self.error,
+            "films": [{"id": f["id"], "file": f["file"], "name": f["name"], "mb": max(1, round(f["size"] / 1e6))} for f in self.db.all("SELECT * FROM films WHERE year=? ORDER BY id DESC", year)],
             "kids": [k["name"] for k in self.kids()], "firsts": self.firsts(), "questions": self.questions(journeys, out) if self.kids() else [],
             "photos": sorted((f for l in photos.values() for f in l if f["ts"] and a <= f["ts"] < b), key=lambda f: -f["ts"]), **self.collection(journeys),
             "home": self.home, "people": self.people, "who": who, "places": out, "trips": journeys, "regions": regions, "countryNames": names,
