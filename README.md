@@ -27,7 +27,7 @@ Unter **Fotos** beliebig viele Bilder auswählen. Aufnahmezeit und Standortverla
 
 Im **Rückblick** entsteht aus Wegen, Reisen, Fotos, ersten Malen und Abzeichen ein Film, hochkant oder quer, auf Wunsch mit eigener Musik. „Als Video speichern“ nimmt ihn in Echtzeit auf und legt ihn in der App ab.
 
-Nach jeder Reise (am Tag nach der Rückkehr), jedem Monat und jedem Jahr erzeugt die App von selbst ein H.264-Video. Kommen Fotos dazu, wird es nach einer halben Stunde Ruhe erneuert. Dafür läuft in der App ein unsichtbarer Browser mit niedriger Priorität; nichts geht an einen Videodienst. `filme_automatisch: false` schaltet das ab, `film_format` wählt hochkant oder quer.
+Nach jeder Reise (am Tag nach der Rückkehr), jedem Monat und jedem Jahr fragt die App, ob ein H.264-Video entstehen soll, und zeigt, an welchen Tagen und von welchen Orten noch Fotos fehlen. Kommen später Fotos dazu, fragt sie nach dem Erneuern. `film_abfrage: false` erstellt ohne Rückfrage, `benachrichtigen` meldet neue Fragen aufs Handy. Dafür läuft in der App ein unsichtbarer Browser mit niedriger Priorität; nichts geht an einen Videodienst. `filme_automatisch: false` schaltet das ab, `film_format` wählt hochkant oder quer.
 
 ## Kinder
 

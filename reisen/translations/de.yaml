@@ -19,7 +19,13 @@ configuration:
     description: Landkreise als „Dachau“, kreisfreie Städte als „Stadt München“.
   filme_automatisch:
     name: Filme automatisch erstellen
-    description: Nach jeder Reise, jedem Monat und jedem Jahr entsteht ein Video.
+    description: Nach jeder Reise, jedem Monat und jedem Jahr ein Video vorsehen. Aus heißt nur auf Knopfdruck.
+  film_abfrage:
+    name: Vor dem Film nachfragen
+    description: Die App fragt, ob ein Film entstehen soll und ob noch Fotos fehlen. Aus heißt ohne Rückfrage erstellen.
+  benachrichtigen:
+    name: Nachricht aufs Handy
+    description: Notify-Dienste, die bei einer neuen Filmfrage einmal Bescheid geben, z. B. notify.mobile_app_handy.
   film_format:
     name: Format der Filme
     description: hoch fürs Handy, quer für den Fernseher.

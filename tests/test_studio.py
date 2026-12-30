@@ -8,7 +8,7 @@ def setup(tmp_path, days):
     now = time.time()
     e = engine(tmp_path, (date.today() - timedelta(days=days)).isoformat(), now)
     e.db.put("live", e.start)
-    s = e.studio = Studio(e.db, e, tmp_path, {})
+    s = e.studio = Studio(e.db, e, tmp_path, {"film_abfrage": False})
     return e, s, now
 
 def test_trips_months_and_photo_changes(tmp_path):
@@ -43,7 +43,43 @@ def test_trips_months_and_photo_changes(tmp_path):
 def test_preview_has_one_film(tmp_path):
     now = time.time()
     e = engine(tmp_path, (date.today() + timedelta(days=3)).isoformat(), now)
-    s = e.studio = Studio(e.db, e, tmp_path, {})
+    s = e.studio = Studio(e.db, e, tmp_path, {"film_abfrage": False})
     assert s.due(now) == []
     asyncio.run(e.ingest())
     assert s.due(now) == ["vorschau"]
+
+def test_asks_before_filming(tmp_path):
+    now = time.time()
+    e = engine(tmp_path, (date.today() + timedelta(days=3)).isoformat(), now)
+    s = e.studio = Studio(e.db, e, tmp_path, {"film_abfrage": True, "benachrichtigen": ["notify.x"]})
+    asyncio.run(e.ingest())
+    assert s.due(now) == [] and s.questions(now) == ["vorschau"]
+    c = s.check("vorschau")
+    assert c["photos"] == 0 and c["days"] and all(d["n"] == 0 for d in c["days"]) and not c["exists"]
+    s.answer("vorschau", "spaeter")
+    assert s.questions(now) == [] and s.questions(now + 4 * 86400)[:1] in ([], ["vorschau"])
+    s.answer("vorschau", "nein"); assert s.questions(now + 30 * 86400) == [] and s.due(now) == []
+    s.answer("vorschau", "ja"); assert s.queue == ["vorschau"] and s.due(now) == ["vorschau"] and s.questions(now) == []
+    # Film ist da: keine Frage mehr, nach neuem Foto und Ruhezeit wieder eine
+    s.queue.clear(); e.db.run("DELETE FROM filmwunsch")
+    e.db.run("INSERT INTO films(file,name,year,size,created,key,sig,hidden) VALUES('a.mp4','n',2026,1,1,'vorschau',?,0)", s.signature(e.period("vorschau")))
+    assert s.questions(now) == []
+    e.db.run("INSERT INTO photos(owner,file,ts) VALUES('frei','f.jpg',?)", now - 40000)
+    assert s.questions(now) == [] and s.questions(now + QUIET + 5) == ["vorschau"]
+    assert s.check("vorschau")["photos"] == 1 and s.check("vorschau")["exists"]
+
+def test_push_once_per_question(tmp_path, monkeypatch):
+    e, s, now = setup(tmp_path, 100)
+    s.o = {"benachrichtigen": ["notify.handy"]}
+    monkeypatch.setattr(s, "questions", lambda now=None: ["reise:5000"])
+    monkeypatch.setattr(s, "check", lambda k: {"label": "Ort", "photos": 2, "days": [{"n": 0}, {"n": 2}]})
+    import app.studio as m
+    class Noon(datetime):
+        @classmethod
+        def fromtimestamp(cls, t, tz=None): return datetime(2027, 3, 1, 12, tzinfo=tz)
+    monkeypatch.setattr(m, "datetime", Noon)
+    sent = []
+    async def act(d, n, data): sent.append((d, n, data["message"]))
+    e.act = act
+    asyncio.run(s.push()); asyncio.run(s.push())
+    assert sent == [("notify", "handy", "2 Fotos dabei, an 1 Tag fehlen noch welche.")]

@@ -253,14 +253,24 @@ async def film_delete(req):
 
 @R.post("/api/studio")
 async def studio(req):
-    """{key} gibt einen Film in Auftrag"""
+    """{key, answer: ja|spaeter|nein}; ohne Antwort wird der Film sofort in Auftrag gegeben"""
     d, s = await req.json(), req.app["studio"]
     p = req.app["engine"].period(str(d.get("key")))
     if not p:
         raise web.HTTPNotFound()
-    s.order(p["key"])
+    if d.get("answer", "ja") not in ("ja", "spaeter", "nein"):
+        raise web.HTTPBadRequest()
+    s.answer(p["key"], d.get("answer", "ja"))
     req.app["engine"].rev += 1
     return web.json_response({"ok": True})
+
+
+@R.get("/api/filmcheck")
+async def filmcheck(req):
+    c = req.app["studio"].check(req.query.get("key", ""))
+    if not c:
+        raise web.HTTPNotFound()
+    return reply(c)
 
 
 @R.post("/api/musik")

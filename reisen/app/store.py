@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS photos(id INTEGER PRIMARY KEY, owner TEXT, file TEXT,
 CREATE TABLE IF NOT EXISTS weather(day TEXT, lat REAL, lon REAL, final INT, data TEXT, PRIMARY KEY(day, lat, lon));
 CREATE TABLE IF NOT EXISTS kids(kind TEXT, ref INT, start REAL, child TEXT, val INT);
 CREATE TABLE IF NOT EXISTS films(id INTEGER PRIMARY KEY, file TEXT, name TEXT, year INT, size INT, created REAL);
+CREATE TABLE IF NOT EXISTS filmwunsch(key TEXT PRIMARY KEY, answer TEXT, until REAL, pushed REAL);
 CREATE TABLE IF NOT EXISTS firsts(key TEXT PRIMARY KEY, child TEXT, title TEXT, ts REAL, owner TEXT, status TEXT);
 """
 

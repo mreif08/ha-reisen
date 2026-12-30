@@ -86,6 +86,8 @@ const VIEW = {
       ${S.preview ? `<p class="notice">Das ist eine Vorschau mit den letzten Tagen. Zum Start wird sie geleert und alles zählt ab null.</p>` : ''}
       ${S.error ? `<p class="notice">Home Assistant antwortet gerade nicht. Gezeigt wird der letzte Stand.</p>` : ''}
       ${S.questions.map(question).join('')}
+      ${(S.asks || []).map(askCard).join('')}
+      ${S.studio?.job || S.studio?.waiting ? `<section class="notice">${jobLine()}</section>` : ''}
       ${S.clips.filter(f => S.now - f.created < 5 * 86400).slice(0, 1).map(f => `<section><div class="head"><h2>Neuer Film</h2><a class="link" href="#rueckblick">Alle Filme</a></div><div class="clips solo">${clipCard(f)}</div></section>`).join('')}
       ${t.length ? `<section><div class="head"><h2>${t[0].open ? 'Gerade unterwegs' : 'Letzte Reise'}</h2>${t.length > 1 ? '<a class="link" href="#reisen">Alle Reisen</a>' : ''}</div>${tripCard(t[0])}</section>` : ''}
       ${strip.length ? `<section><div class="head"><h2>Zuletzt besucht</h2><a class="link" href="#orte">Alle Orte</a></div><div class="strip">${strip.map(placeCard).join('')}</div></section>` : ''}`;
@@ -145,8 +147,26 @@ const compare = () => Film.compare(S);
 // Jahresfilm
 const mmss = n => `${Math.floor(n / 60)}:${String(Math.round(n % 60)).padStart(2, '0')}`;
 const clipCard = f => `<button class="clip" data-clip="${f.id}"><img src="filme/${f.poster}" alt="Film ${esc(f.label)} ansehen" loading="lazy"><span class="small">${esc(f.label)}, ${mmss(f.secs)} min</span></button>`;
+const MISS = 5;
+const askText = c => {
+  const bare = c.days.filter(d => !d.n), l = [];
+  l.push(c.photos ? `<b>${plural(c.photos, 'Foto', 'Fotos')}</b> ${c.photos === 1 ? 'ist' : 'sind'} dabei.` : '<b>Bisher ist kein eigenes Foto dabei.</b> Der Film zeigt dann nur Bilder aus Wikipedia.');
+  if (c.photos && bare.length) l.push(`Ohne Foto: ${bare.slice(0, MISS).map(d => dm(noon(d.day))).join(', ')}${bare.length > MISS ? ` und ${bare.length - MISS} weitere Tage` : ''}.`);
+  if (c.sights.length) l.push(`Kein eigenes Bild von: ${c.sights.map(esc).join(', ')}.`);
+  if (c.firsts) l.push(`${plural(c.firsts, 'erstes Mal wartet', 'erste Male warten')} noch auf eure <a href="#sammlung" data-goto="male" style="color:inherit">Bestätigung</a>, sonst fehlt das im Film.`);
+  if (c.kids) l.push('Bei einer Reise ist noch offen, ob die Kinder dabei waren.');
+  return l.map(x => `<p>${x}</p>`).join('');
+};
+const askButtons = (c, all) => `<div class="row">${c.photos ? `<button class="btn main" data-yes="${c.key}">${c.exists ? 'Neu erstellen' : 'Film erstellen'}</button>` : ''}${c.photos ? pickButton().replace('btn main', 'btn') : pickButton()}${c.photos ? '' : `<button class="btn" data-yes="${c.key}">Ohne Fotos erstellen</button>`}${all ? `<button class="btn" data-later="${c.key}">In 3 Tagen fragen</button><button class="link" data-never="${c.key}">Kein Film</button>` : ''}</div>`;
+const askCard = c => `<section class="notice ask"><h3>${c.exists ? `Film „${esc(c.label)}“ erneuern?` : `Film ${c.kind === 'reise' ? 'zur Reise ' : ''}„${esc(c.label)}“ erstellen?`}</h3><div>${c.exists ? '<p>Seit dem letzten Film hat sich etwas geändert.</p>' : ''}${askText(c)}</div>${askButtons(c, true)}</section>`;
+async function checkFilm(key) {   // dieselbe Prüfung, wenn ihr einen Film selbst anstoßt
+  let c; try { c = await api('filmcheck?key=' + encodeURIComponent(key)); } catch { alert('Der Zeitraum ließ sich nicht prüfen. Versucht es noch einmal.'); return; }
+  const d = $('#sheet'); d.className = ''; d.innerHTML = `<button class="x" aria-label="Schließen">×</button><div class="body" style="padding-top:28px"><h2>Film „${esc(c.label)}“</h2><div>${askText(c)}</div>${askButtons(c, false)}</div>`;
+  d.querySelector('.x').onclick = () => d.close(); d.querySelector('[data-yes]').onclick = async e => { e.target.disabled = true; await makeFilm(c.key); d.close(); }; d.querySelector('[data-goto]')?.addEventListener('click', () => { part = 'male'; d.close(); });
+  if (!d.open) d.showModal();
+}
 const jobLine = () => { const j = S.studio?.job; return j ? `<div class="job"><p>Film „${esc(j.label)}“ entsteht${j.pct ? `, ${j.pct} %` : ' …'}</p><progress max="100" value="${j.pct}"></progress></div>` : S.studio?.waiting ? '<p>Ein Film wartet auf seine Erstellung.</p>' : ''; };
-const filmCard = () => `<section class="filmcard"><h2>Eure Filme</h2><p>${S.studio?.auto && S.studio.can ? 'Nach jeder Reise, jedem Monat und jedem Jahr entsteht von selbst ein Video. Kommen Fotos dazu, wird es erneuert.' : 'Alle Wege, Reisen, Fotos, ersten Male und Abzeichen als Film.'}</p>
+const filmCard = () => `<section class="filmcard"><h2>Eure Filme</h2><p>${!S.studio?.can ? 'Alle Wege, Reisen, Fotos, ersten Male und Abzeichen als Film.' : S.studio.ask ? 'Nach jeder Reise, jedem Monat und jedem Jahr fragt die App, ob daraus ein Film werden soll.' : S.studio.auto ? 'Nach jeder Reise, jedem Monat und jedem Jahr entsteht von selbst ein Video.' : 'Filme entstehen, wenn ihr sie hier in Auftrag gebt.'}</p>
   ${jobLine()}${S.clips.length ? `<div class="clips">${S.clips.map(clipCard).join('')}</div>` : ''}
   ${S.studio?.can && S.periods.length ? `<label>Film jetzt erstellen<select data-period>${S.periods.map(p => `<option value="${p.key}">${p.kind === 'reise' ? 'Reise ' : ''}${esc(p.label)}</option>`).join('')}</select></label><div class="row"><button class="btn main" data-make>Erstellen</button><button class="btn" data-film>Jahresfilm direkt ansehen</button></div>` : '<div class="row"><button class="btn main" data-film>Jahresfilm ansehen</button></div>'}
   ${S.studio?.can ? `<div class="row"><label class="btn file">${S.studio.music ? 'Andere Musik' : 'Musik für alle Filme wählen'}<input type="file" accept="audio/*" data-music hidden></label>${S.studio.music ? '<button class="link" data-nomusic>Musik entfernen</button>' : ''}</div>` : ''}
@@ -156,11 +176,11 @@ function openClip(id) {
   d.innerHTML = `<button class="x" aria-label="Schließen">×</button><video class="full" controls autoplay playsinline poster="filme/${f.poster}" src="filme/${f.file}"></video><div class="body"><p><span class="sign stadt">${esc(f.label)}</span></p>
     <div class="row"><a class="btn main file" style="text-decoration:none" href="filme/${f.file}?laden=1" download="${esc(f.name)}">Herunterladen</a><button class="btn" data-again>Neu erstellen</button><button class="link" data-delclip>Löschen</button></div><p class="small soft">${mmss(f.secs)} min, ${nf(f.mb)} MB, erstellt am ${D(f.created, {day: 'numeric', month: 'long'})}</p><p class="small" role="status"></p></div>`;
   d.querySelector('.x').onclick = () => d.close(); d.addEventListener('close', () => d.querySelector('video')?.pause(), {once: true});
-  d.querySelector('[data-again]').onclick = () => makeFilm(f.key).then(() => d.close());
+  d.querySelector('[data-again]').onclick = () => { d.close(); checkFilm(f.key); };
   d.querySelector('[data-delclip]').onclick = async e => { if (e.target.textContent === 'Löschen') { e.target.textContent = 'Wirklich löschen?'; return; } try { await api('film/' + id, {method: 'DELETE'}); await reload(); d.close(); } catch { say(d, 'Der Film ließ sich nicht löschen.'); } };
   d.showModal();
 }
-async function makeFilm(key) { try { await api('studio', {method: 'POST', body: JSON.stringify({key})}); await reload(); } catch { alert('Der Film ließ sich nicht starten. Prüft die Verbindung.'); } }
+async function makeFilm(key, answer = 'ja') { try { await api('studio', {method: 'POST', body: JSON.stringify({key, answer})}); await reload(); } catch { alert('Das hat nicht geklappt. Prüft die Verbindung.'); } }
 const tripClip = id => S.clips.find(f => f.key.startsWith('reise:') && Math.abs(f.key.slice(6) - id.slice(5)) < 3600);
 function filmMenu() {
   const d = $('#sheet'), wide = innerWidth > innerHeight; d.className = '';
@@ -307,7 +327,7 @@ async function importPhotos(files) {
         const b = d.querySelector('progress'); if (b) b.value = ok + bad;
       }
       await reload();
-      if (!stopIt) { show(`<h2>${plural(ok, 'Foto', 'Fotos')} hinzugefügt</h2>${bad ? `<p>${bad} ließen sich nicht lesen oder hochladen. JPEG, PNG und WebP funktionieren überall.</p>` : ''}<button class="btn main" data-ok>Fertig</button>`); d.querySelector('[data-ok]').onclick = () => d.close(); }
+      if (!stopIt) { show(`<h2>${plural(ok, 'Foto', 'Fotos')} hinzugefügt</h2>${bad ? `<p>${bad} ließen sich nicht lesen oder hochladen. JPEG, PNG und WebP funktionieren überall.</p>` : ''}<div class="row">${S.asks?.length ? '<button class="btn main" data-film2>Weiter zum Film</button>' : ''}<button class="btn ${S.asks?.length ? '' : 'main'}" data-ok>Fertig</button></div>`); d.querySelector('[data-ok]').onclick = () => d.close(); const w = d.querySelector('[data-film2]'); if (w) w.onclick = () => { d.close(); location.hash = 'start'; }; }
     };
   };
   await review();
@@ -446,12 +466,16 @@ function wire(d, id, again) {
   };
 }
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-who],[data-place],[data-filter],[data-year],[data-edit],[data-fly],[data-photo],[data-part],[data-child],[data-kid],[data-ask],[data-first],[data-newfirst],[data-film],[data-filmdel],[data-clip],[data-make],[data-nomusic]'); if (!b) return;
+  const b = e.target.closest('[data-who],[data-place],[data-filter],[data-year],[data-edit],[data-fly],[data-photo],[data-part],[data-child],[data-kid],[data-ask],[data-first],[data-newfirst],[data-film],[data-filmdel],[data-clip],[data-make],[data-nomusic],[data-yes],[data-later],[data-never],[data-goto]'); if (!b) return;
   const x = b.dataset;
   if (x.kid) { const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); b.classList.remove('open'); send({id: x.ref, kid: x.kid, present: on}); return; }
   if (b.closest('dialog')) return;
   if (x.clip) openClip(+x.clip);
-  else if (x.make !== undefined) { b.disabled = true; makeFilm(x.make || $('[data-period]').value); }
+  else if (x.make !== undefined) checkFilm(x.make || $('[data-period]').value);
+  else if (x.yes) { b.disabled = true; makeFilm(x.yes); }
+  else if (x.later) { b.disabled = true; makeFilm(x.later, 'spaeter'); }
+  else if (x.never) { if (b.textContent === 'Kein Film') { b.textContent = 'Wirklich keinen?'; return; } makeFilm(x.never, 'nein'); }
+  else if (x.goto) part = x.goto;
   else if (x.nomusic !== undefined) api('musik', {method: 'POST', body: ''}).then(reload);
   else if (x.film !== undefined) filmMenu();
   else if (x.filmdel) { if (b.textContent === 'Löschen') { b.textContent = 'Wirklich löschen?'; return; } api('film/' + x.filmdel, {method: 'DELETE'}).then(reload).catch(() => { b.textContent = 'Löschen'; }); }
