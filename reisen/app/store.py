@@ -22,12 +22,13 @@ CREATE TABLE IF NOT EXISTS firsts(key TEXT PRIMARY KEY, child TEXT, title TEXT, 
 
 COLUMNS = {"photos": {"ts": "REAL", "lon": "REAL", "lat": "REAL", "thumb": "TEXT", "src": "TEXT", "star": "INT DEFAULT 0"},
            "towns": {"county": "TEXT"},
-           "films": {"key": "TEXT", "sig": "TEXT", "label": "TEXT", "poster": "TEXT", "hidden": "INT DEFAULT 0", "start": "REAL", "secs": "REAL"}}
+           "films": {"key": "TEXT", "sig": "TEXT", "label": "TEXT", "poster": "TEXT", "hidden": "INT DEFAULT 0", "start": "REAL", "secs": "REAL",
+                     "fmt": "TEXT", "alt": "TEXT", "alt_size": "INT", "outname": "TEXT", "exported": "TEXT"}}
 
 
 class Store:
     def __init__(self, path):
-        self.db = sqlite3.connect(path)
+        self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)

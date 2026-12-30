@@ -29,6 +29,14 @@ Im **Rückblick** entsteht aus Wegen, Reisen, Fotos, ersten Malen und Abzeichen 
 
 Nach jeder Reise (am Tag nach der Rückkehr), jedem Monat und jedem Jahr fragt die App, ob ein H.264-Video entstehen soll, und zeigt, an welchen Tagen und von welchen Orten noch Fotos fehlen. Kommen später Fotos dazu, fragt sie nach dem Erneuern. `film_abfrage: false` erstellt ohne Rückfrage, `benachrichtigen` meldet neue Fragen aufs Handy. Dafür läuft in der App ein unsichtbarer Browser mit niedriger Priorität; nichts geht an einen Videodienst. `filme_automatisch: false` schaltet das ab, `film_format` wählt hochkant oder quer.
 
+### Jellyfin
+
+1. Freigabe von Jellyfin in Home Assistant unter **Einstellungen > System > Speicher** als Netzwerkspeicher mit der Verwendung **Medien** hinzufügen, zum Beispiel mit dem Namen `jellyfin`.
+2. In der App `jellyfin_ordner: jellyfin` und `film_format: beide` setzen.
+3. In Jellyfin zwei Bibliotheken vom Typ „Heimvideos und -bilder“ für die Ordner `reisen-hochkant` und `reisen-quer` anlegen.
+
+Fertige Filme werden mit Titelbild und Beschreibung kopiert, erneuerte ersetzt, in der App gelöschte entfernt. Ist die Freigabe nicht erreichbar, holt die App es später nach.
+
 ## Kinder
 
 Sind alle Erwachsenen am selben Ort, gelten die Kinder als dabei. Ist nur eine Person unterwegs, fragt die App nach. Reisen und einzelne Besuche lassen sich jederzeit umstellen.

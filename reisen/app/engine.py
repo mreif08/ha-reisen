@@ -435,7 +435,7 @@ class Engine:
         return next((p for p in self.periods(time.time()) if same(p)), None)
 
     def film_state(self, year):
-        rows = self.db.all("SELECT id, key, file, name, label, poster, size, secs, start, created FROM films WHERE key IS NOT NULL AND hidden=0 AND year=? ORDER BY start DESC, secs", year)
+        rows = self.db.all("SELECT id, key, file, name, label, poster, size, secs, start, created, alt, alt_size, coalesce(fmt,'hoch') fmt, exported IS NOT NULL AND exported = file || '|' || coalesce(alt,'') shared FROM films WHERE key IS NOT NULL AND hidden=0 AND year=? ORDER BY start DESC, secs", year)
         return {"clips": [{**r, "mb": max(1, round(r["size"] / 1e6))} for r in rows], "studio": self.studio.status() if self.studio else None,
                 "asks": [self.studio.check(k) for k in self.studio.questions()[:2]] if self.studio else [],
                 "periods": [{"key": p["key"], "label": p["label"], "kind": p["kind"]} for p in self.periods(time.time()) if self.preview or self.day(p["b"] - 1).year == year]}

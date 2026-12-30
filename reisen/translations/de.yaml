@@ -28,4 +28,7 @@ configuration:
     description: Notify-Dienste, die bei einer neuen Filmfrage einmal Bescheid geben, z. B. notify.mobile_app_handy.
   film_format:
     name: Format der Filme
-    description: hoch fürs Handy, quer für den Fernseher.
+    description: hoch fürs Handy, quer für den Fernseher, beide erstellt jeden Film zweimal.
+  jellyfin_ordner:
+    name: Jellyfin-Freigabe
+    description: Name des Netzwerkspeichers aus Einstellungen > System > Speicher, z. B. jellyfin. Leer heißt keine Übergabe.

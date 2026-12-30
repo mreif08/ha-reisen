@@ -83,3 +83,27 @@ def test_push_once_per_question(tmp_path, monkeypatch):
     e.act = act
     asyncio.run(s.push()); asyncio.run(s.push())
     assert sent == [("notify", "handy", "2 Fotos dabei, an 1 Tag fehlen noch welche.")]
+
+def test_jellyfin_export(tmp_path, monkeypatch):
+    now = time.time()
+    e = engine(tmp_path, (date.today() + timedelta(days=3)).isoformat(), now)
+    share, films = tmp_path / "share", tmp_path / "filme"; share.mkdir(); films.mkdir()
+    s = Studio(e.db, e, films, {"jellyfin_ordner": str(share), "film_format": "beide"})
+    monkeypatch.delenv("DEV", raising=False)
+    asyncio.run(e.ingest())
+    (films / "a.mp4").write_bytes(b"hoch" * 100)
+    e.db.run("INSERT INTO films(file,name,year,size,created,key,sig,hidden,label,start,secs,fmt) VALUES('a.mp4','Reise Köln & Bonn 2027-01-02.mp4',2027,1,1,'vorschau','x',0,'Köln & Bonn',?,9,'hoch')", now)
+    # ohne eingebundene Freigabe wird nichts geschrieben
+    assert s.target() is None and s.export() is False and list(share.iterdir()) == [] and s.jellyfin()["ok"] is False
+    monkeypatch.setattr("os.path.ismount", lambda p: str(p) == str(share))
+    assert s.missing() == ["vorschau"]
+    assert s.export() is True and s.export() is False
+    v = [f.name for f in (share / "reisen-hochkant").iterdir()]
+    assert "Reise Köln Bonn 2027-01-02.mp4" in [n.replace("   ", " ") for n in v] and any(n.endswith(".nfo") for n in v) and not (share / "reisen-quer").exists()
+    assert "Köln &amp; Bonn" in next((share / "reisen-hochkant").glob("*.nfo")).read_text()
+    (films / "b.mp4").write_bytes(b"quer" * 100); e.db.run("UPDATE films SET alt='b.mp4'")
+    assert s.missing() == [] and s.export() is True and len(list((share / "reisen-quer").glob("*.mp4"))) == 1
+    # fremde Dateien bleiben unberührt, eigene verschwinden beim Löschen
+    (share / "reisen-quer" / "Omas Geburtstag.mp4").write_bytes(b"x")
+    s.remove(e.db.one("SELECT * FROM films")); s.export()
+    assert [f.name for f in (share / "reisen-quer").iterdir()] == ["Omas Geburtstag.mp4"] and list((share / "reisen-hochkant").iterdir()) == [] and not (films / "b.mp4").exists()

@@ -247,6 +247,7 @@ async def film_delete(req):
     if not r:
         raise web.HTTPNotFound()
     req.app["studio"].remove(r)
+    req.app["studio"].wake.set()
     e.rev += 1
     return web.json_response({"ok": True})
 
@@ -317,12 +318,12 @@ async def poster(req):
 
 @R.get(r"/filme/{name:[0-9a-f]{16}\.(mp4|webm)}")
 async def film_file(req):
-    r = req.app["engine"].db.one("SELECT name FROM films WHERE file=?", req.match_info["name"])
+    r = req.app["engine"].db.one("SELECT name, alt FROM films WHERE file=? OR alt=?", req.match_info["name"], req.match_info["name"])
     if not r:
         raise web.HTTPNotFound()
     h = {"X-Content-Type-Options": "nosniff"}
     if "laden" in req.query:
-        h["Content-Disposition"] = f'attachment; filename="{r["name"]}"'
+        h["Content-Disposition"] = f'attachment; filename="{r["name"] if r["alt"] != req.match_info["name"] else r["name"].replace(".mp4", " quer.mp4")}"'
     return web.FileResponse(FILM / req.match_info["name"], headers=h)
 
 

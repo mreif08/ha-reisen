@@ -1,5 +1,5 @@
 name: Reisen
-version: "1.4.0"
+version: "1.5.0"
 slug: reisen
 description: Reisetagebuch mit Karte, besuchten Orten, Bildern und Rückblick
 url: https://github.com/mreif08/ha-reisen
@@ -15,6 +15,9 @@ panel_icon: mdi:map-marker-path
 panel_title: Reisen
 homeassistant_api: true
 backup: cold
+map:
+  - type: media
+    read_only: false
 options:
   start: "2027-01-01"
   personen: []
@@ -34,7 +37,8 @@ schema:
   film_abfrage: bool
   benachrichtigen:
     - str
-  film_format: list(hoch|quer)
+  film_format: list(hoch|quer|beide)
+  jellyfin_ordner: str?
   kinder:
     - name: str
       geburtstag: str?
