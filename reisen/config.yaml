@@ -1,0 +1,26 @@
+name: Reisen
+version: "1.0.0"
+slug: reisen
+description: Reisetagebuch mit Karte, besuchten Orten, Bildern und Rückblick
+url: https://github.com/mreif08/ha-reisen
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:map-marker-path
+panel_title: Reisen
+homeassistant_api: true
+backup: cold
+options:
+  start: "2027-01-01"
+  personen: []
+  reise_ab_km: 50
+schema:
+  start: str
+  personen:
+    - str
+  reise_ab_km: int(5,500)

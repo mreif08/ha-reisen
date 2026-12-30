@@ -1,0 +1,10 @@
+configuration:
+  start:
+    name: Startdatum
+    description: Ab diesem Tag (JJJJ-MM-TT, 0 Uhr) wird gezählt. Davor zeigt die App eine Vorschau.
+  personen:
+    name: Personen
+    description: Personen-Entitäten, z. B. person.anna. Leer lassen für alle Personen mit Standort.
+  reise_ab_km:
+    name: Reise ab Entfernung (km)
+    description: Ab dieser Entfernung von zu Hause gilt ein Ausflug als Reise. Mit Übernachtung immer.

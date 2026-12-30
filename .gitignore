@@ -1,0 +1,4 @@
+reisen/static/lib/
+reisen/static/fonts/
+__pycache__/
+.pytest_cache/
