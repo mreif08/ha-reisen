@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" href="data:,">
-<title>Reisen</title>
+<title>Reisen Demo</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.23.1/dist/maplibre-gl.css">
 <link rel="stylesheet" href="../reisen/static/app.css">
 </head>
@@ -27,6 +27,7 @@
 <dialog id="sheet"></dialog>
 <script type="importmap">{"imports":{"../reisen/static/lib/maplibre-gl.mjs":"https://cdn.jsdelivr.net/npm/maplibre-gl@6.23.1/dist/maplibre-gl.mjs"}}</script>
 <script type="module">
+const F=window.fetch;window.fetch=(u,o)=>F(typeof u==="string"?u.replace(/^api\/(\w+)\?.*/,"api/$1.json").replace(/^static\//,"../reisen/static/"):u,o);
 import * as gl from "https://cdn.jsdelivr.net/npm/maplibre-gl@6.23.1/dist/maplibre-gl.mjs";
 gl.setWorkerUrl(URL.createObjectURL(new Blob(['import "https://cdn.jsdelivr.net/npm/maplibre-gl@6.23.1/dist/maplibre-gl-worker.mjs"'],{type:"text/javascript"})));
 await import("../reisen/static/app.js");
