@@ -1,4 +1,5 @@
-import * as M from './map.js';
+import * as Karte from './map.js';
+let M = Karte;
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[m]));
@@ -27,7 +28,12 @@ async function load(force) {
   const fresh = !S || force || s.rev !== S.rev || s.preview !== S.preview;
   S = s; if (!year) year = s.year;
   paintLook();
-  if (!ready) { ready = true; const m = M.init('map', dark, S.home, openPlace); window.__map = m; }
+  if (!ready) { ready = true; 
+    try { M.init('map', dark, S.home, openPlace); }
+    catch (e) {   // Gerät ohne WebGL: alles außer der Karte bleibt nutzbar
+      console.error(e); M = new Proxy({}, {get: () => () => undefined});
+      $('#map').innerHTML = `<p style="padding:80px 24px;max-width:46ch">Dieser Browser kann die Karte nicht zeichnen (WebGL fehlt oder ist aus). Reisen und Orte funktionieren trotzdem.</p>`;
+    } }
   M.setLive(S.people.map((p, i) => ({...p, i})).filter(p => who === 'alle' || p.id === who));
   if (fresh) {
     const [t, h] = await Promise.all([api('tracks' + q()), api('heat' + q())]);
@@ -266,4 +272,4 @@ $('#t-fit').onclick = () => { const c = tracks?.features.flatMap(f => f.geometry
 addEventListener('hashchange', () => { if (!S) return; render(); (matchMedia('(min-width:900px)').matches ? $('#panel') : window).scrollTo({top: 0}); });
 addEventListener('visibilitychange', () => { if (!document.hidden && S) load(); });
 setInterval(() => { if (!document.hidden && S) load().catch(() => {}); }, 60000);
-load().catch(() => { $('#view').innerHTML = '<p class="empty">Die App antwortet nicht. Ladet die Seite neu.</p>'; });
+load().catch(e => { console.error(e); $('#view').innerHTML = '<p class="empty">Die App antwortet nicht. Ladet die Seite neu.</p>'; });
