@@ -1,6 +1,6 @@
 # Reisen für Home Assistant
 
-Ein Reisetagebuch als Home-Assistant-App: Karte mit Routen und Heatmap, automatisch erkannte Reisen, besuchte Orte mit Bildern, Rubbelkarte und Jahresrückblick. Tagsüber hell, nach Sonnenuntergang dunkel.
+Ein Reisetagebuch als Home-Assistant-App: Karte mit Routen und Heatmap, automatisch erkannte Reisen, besuchte Orte mit Bildern, Rubbelkarte und Jahresrückblick. Dazu Fotos, die sich von selbst zuordnen, Wetter je Reisetag, erste Male der Kinder und Abzeichen zum Sammeln. Tagsüber hell, nach Sonnenuntergang dunkel.
 
 ## Installation
 
@@ -16,6 +16,16 @@ Als Quelle dienen Personen mit Standort, zum Beispiel aus der Companion-App. Hom
 | `start` | Ab diesem Tag wird gezählt. Davor läuft eine Vorschau, die zum Start geleert wird. |
 | `personen` | Personen-Entitäten. Leer: alle Personen mit Standort. |
 | `reise_ab_km` | Ab dieser Entfernung gilt ein Ausflug als Reise. Mit Übernachtung immer. |
+| `kinder` | Name und Geburtstag (JJJJ-MM-TT) je Kind, für erste Male und „Kinder dabei?“ |
+| `sammelgebiet`, `kreise` | Name und Landkreise einer Region zum Sammeln. Kreisfreie Städte als „Stadt München“. |
+
+## Fotos
+
+Unter **Fotos** beliebig viele Bilder auswählen. Aufnahmezeit und Standortverlauf ergeben den Ort; Bilder von zu Hause, doppelte und solche ohne Datum bleiben draußen. Sie werden im Browser verkleinert (rund 0,5 MB je Foto) und ohne Aufnahmedaten gespeichert.
+
+## Kinder
+
+Sind alle Erwachsenen am selben Ort, gelten die Kinder als dabei. Ist nur eine Person unterwegs, fragt die App nach. Reisen und einzelne Besuche lassen sich jederzeit umstellen.
 
 ## Datenschutz
 
@@ -23,8 +33,9 @@ Der Standortverlauf bleibt in der App und ist nur über die Anmeldung von Home A
 
 - [OpenFreeMap](https://openfreemap.org) und AWS Terrain Tiles: Kartenausschnitt, den der Browser zeigt
 - [Nominatim](https://nominatim.org): Ortsnamen zu Aufenthalten, bei Zuhause und Zonen nur gerundet
+- [Open-Meteo](https://open-meteo.com): Wetter zu Reisetagen, Koordinaten auf rund 10 km gerundet
 - Wikipedia, Wikidata und Wikimedia Commons: Sehenswürdigkeiten und Bilder
 
 ## Quellen
 
-Kartendaten © OpenStreetMap-Mitwirkende, © OpenMapTiles. Kartenbibliothek: MapLibre GL JS (BSD-3-Clause). Schrift: Barlow (OFL-1.1). Bundesländer: [svg-maps](https://github.com/VictorCazanave/svg-maps) (CC BY 4.0, Koordinaten gerundet). Länder: Natural Earth über world-atlas.
+Wetterdaten: Open-Meteo.com (CC BY 4.0). Kartendaten © OpenStreetMap-Mitwirkende, © OpenMapTiles. Kartenbibliothek: MapLibre GL JS (BSD-3-Clause). Schrift: Barlow (OFL-1.1). Bundesländer: [svg-maps](https://github.com/VictorCazanave/svg-maps) (CC BY 4.0, Koordinaten gerundet). Länder: Natural Earth über world-atlas.

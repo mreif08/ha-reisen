@@ -107,7 +107,7 @@ class Lookup:
         name = next((a[k] for k in ("city", "town", "village", "municipality", "hamlet", "county") if a.get(k)), d.get("name") or "Unbekannt")
         x = d.get("extratags") or {}
         t = {"key": f'{d.get("osm_type")}{d.get("osm_id")}', "name": name, "state": a.get("ISO3166-2-lvl4"), "state_name": a.get("state") or name,
-             "country": (a.get("country_code") or "").upper(), "country_name": a.get("country"),
+             "country": (a.get("country_code") or "").upper(), "country_name": a.get("country"), "county": a.get("county") or name,
              "lon": float(d.get("lon", lon)), "lat": float(d.get("lat", lat)), "item": x.get("wikidata"), "wiki": x.get("wikipedia")}
         return t
 
@@ -125,6 +125,14 @@ class Lookup:
             p = d["query"]["pages"][0]
             text, file = p.get("extract") or "", p.get("pageimage")
         return (*await self.picture(t["item"], file), text)
+
+    async def weather(self, lat, lon, first, last, archive=False):
+        """Tageswerte von Open-Meteo: {Tag: {code, max, min, rain, snow}}"""
+        url = "https://archive-api.open-meteo.com/v1/archive" if archive else "https://api.open-meteo.com/v1/forecast"
+        d = (await self.get(url, latitude=lat, longitude=lon, start_date=first, end_date=last, timezone="auto",
+                            daily="weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum"))["daily"]
+        return {t: {"code": d["weather_code"][i], "max": d["temperature_2m_max"][i], "min": d["temperature_2m_min"][i],
+                    "rain": d["precipitation_sum"][i], "snow": d["snowfall_sum"][i]} for i, t in enumerate(d["time"])}
 
     async def sights(self, lon, lat):
         d = await self.get(WIKI, action="query", generator="geosearch", ggscoord=f"{lat:.5f}|{lon:.5f}", ggsradius=800, ggslimit=20,

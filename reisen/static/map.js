@@ -3,7 +3,7 @@ import {LIGHT, DARK, mapStyle} from './style.js';
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const empty = {type: 'FeatureCollection', features: []};
-let map, c = LIGHT, data = {tracks: empty, heat: empty}, ids = [], opt = {heat: false, three: false}, focus = null, markers = [], lives = [], onPlace;
+let map, c = LIGHT, data = {tracks: empty, heat: empty}, ids = [], opt = {heat: false, three: false, fotos: true}, focus = null, markers = [], lives = [], onPlace;
 
 const colors = () => ids.length ? ['match', ['get', 'who'], ...ids.flatMap((p, i) => [p, c.who[i % 3]]), c.who[0]] : c.who[0];
 
@@ -59,6 +59,7 @@ export function setData(tracks, heat, people) {
 }
 export function toggle(k) {
   opt[k] = !opt[k];
+  if (k === 'fotos') { declutter(); return opt[k]; }
   if (k === 'three') {
     map.setTerrain(opt.three ? {source: 'dem', exaggeration: 1.6} : null);
     map.easeTo({pitch: opt.three ? 62 : 0, bearing: opt.three ? -18 : 0, duration: calm ? 0 : 1200});
@@ -68,7 +69,7 @@ export function toggle(k) {
 export function setFocus(list) { focus = list; if (map.getSource('run')) map.getSource('run').setData(empty); apply(); }
 export const feature = id => data.tracks.features.find(f => f.properties.id === id);
 
-export function setPlaces(places, img) {
+export function setPlaces(places, photos, img, onPhoto) {
   markers.forEach(m => m.m.remove());
   const rank = {sehenswert: 0, stadt: 1, alltag: 3, ort: 4};
   markers = places.filter(p => !p.hidden && p.kind !== 'ort').sort((a, b) => rank[a.kind] - rank[b.kind] || b.visits.length - a.visits.length).map(p => {
@@ -78,14 +79,20 @@ export function setPlaces(places, img) {
     el.onclick = e => { e.stopPropagation(); onPlace(p.id); };
     return {p, el, m: new gl.Marker({element: el, anchor: 'bottom'}).setLngLat([p.lon, p.lat]).addTo(map)};
   });
+  let last = null;   // dicht beieinander aufgenommene Fotos nur einmal zeigen
+  markers.push(...photos.filter(f => f.lon != null && !(last && Math.hypot(f.lon - last.lon, f.lat - last.lat) < .0004) && (last = f)).slice(0, 400).map(f => {
+    const el = document.createElement('button'); el.className = 'pin shot'; el.setAttribute('aria-label', 'Foto ansehen'); el.style.backgroundImage = `url("${img(f.thumb || f.file)}")`;
+    el.onclick = e => { e.stopPropagation(); onPhoto(f.id); };
+    return {p: {kind: 'foto', lon: f.lon, lat: f.lat, name: ''}, el, m: new gl.Marker({element: el}).setLngLat([f.lon, f.lat]).addTo(map)};
+  }));
   declutter();
 }
 function declutter() {
   const taken = [], zoom = map.getZoom();
   for (const {p, el} of markers) {
-    const q = map.project([p.lon, p.lat]), w = p.kind === 'sehenswert' && p.img ? 60 : p.name.length * 7.5 + 22, h = p.kind === 'sehenswert' && p.img ? 60 : 44;
+    const q = map.project([p.lon, p.lat]), foto = p.kind === 'foto', big = foto || p.kind === 'sehenswert' && p.img, w = big ? 60 : p.name.length * 7.5 + 22, h = big ? 60 : 44;
     const r = [q.x - w / 2, q.y - h, q.x + w / 2, q.y];
-    const ok = (p.kind !== 'alltag' || zoom > 11) && !taken.some(t => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1]);
+    const ok = (!foto || opt.fotos && zoom > 7) && (p.kind !== 'alltag' || zoom > 11) && !taken.some(t => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1]);
     el.style.display = ok ? '' : 'none';
     if (ok) taken.push(r);
   }

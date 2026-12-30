@@ -8,3 +8,12 @@ configuration:
   reise_ab_km:
     name: Reise ab Entfernung (km)
     description: Ab dieser Entfernung von zu Hause gilt ein Ausflug als Reise. Mit Übernachtung immer.
+  kinder:
+    name: Kinder
+    description: Name und Geburtstag (JJJJ-MM-TT) für „Erste Male“ und die Frage, wer dabei war.
+  sammelgebiet:
+    name: Sammelgebiet
+    description: Name der Region für das Landkreis-Abzeichen, z. B. Oberbayern.
+  kreise:
+    name: Landkreise zum Sammeln
+    description: Landkreise als „Dachau“, kreisfreie Städte als „Stadt München“.

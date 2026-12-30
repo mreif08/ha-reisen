@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import geo
+from . import extras, geo
 
 LOG = logging.getLogger("reisen")
 PREVIEW_DAYS = 10
@@ -188,6 +188,13 @@ class Engine:
             except Exception as e:  # Netzfehler: später erneut versuchen
                 LOG.warning("Ort %s noch ohne Angaben: %s", p["id"], e or type(e).__name__)
                 self.db.run("UPDATE places SET tries=tries+1, retry=? WHERE id=?", time.time() + min(86400, 300 * 2 ** p["tries"]), p["id"])
+        for t in self.db.all("SELECT id, lon, lat FROM towns WHERE county IS NULL LIMIT 5"):   # aus Version 1.0
+            try:
+                d = await self.look.town(t["lon"], t["lat"])
+                self.db.run("UPDATE towns SET county=? WHERE id=?", (d or {}).get("county") or "", t["id"])
+            except Exception as e:
+                LOG.warning("Landkreis noch unbekannt: %s", e or type(e).__name__)
+                break
         if not self.db.get("home_town") and self.home:
             try:
                 self.db.put("home_town", await self.town_id(*(round(x, 2) for x in self.home), media=False))
@@ -200,9 +207,10 @@ class Engine:
             return None
         r = self.db.one("SELECT id, img, text FROM towns WHERE key=?", t["key"])
         if not r:
-            i = self.db.run("INSERT INTO towns(key,name,state,state_name,country,country_name,lon,lat) VALUES(?,?,?,?,?,?,?,?)",
-                            *(t[k] for k in ("key", "name", "state", "state_name", "country", "country_name", "lon", "lat"))).lastrowid
+            i = self.db.run("INSERT INTO towns(key,name,state,state_name,country,country_name,lon,lat,county) VALUES(?,?,?,?,?,?,?,?,?)",
+                            *(t[k] for k in ("key", "name", "state", "state_name", "country", "country_name", "lon", "lat", "county"))).lastrowid
             r = {"id": i, "img": None, "text": None}
+        self.db.run("UPDATE towns SET county=? WHERE id=?", t["county"], r["id"])
         if media and r["text"] is None:
             img, credit, link, text = await self.look.town_media(t)
             self.db.run("UPDATE towns SET img=?, credit=?, link=?, text=? WHERE id=?", img, credit, link, text, r["id"])
@@ -244,10 +252,29 @@ class Engine:
 
     # ---------- Ausgabe ----------
     def photos(self):
+        """Alle Fotos je Zuordnung; Titelbilder zuerst, sonst die neuesten."""
         d = defaultdict(list)
-        for r in self.db.all("SELECT * FROM photos ORDER BY id DESC"):
-            d[r["owner"]].append({"id": r["id"], "file": r["file"]})
+        for r in self.db.all("SELECT * FROM photos ORDER BY star DESC, id DESC"):
+            d[r["owner"]].append({k: r[k] for k in ("id", "file", "thumb", "ts", "lon", "lat", "owner", "star")})
         return d
+
+    def gather(self, sel, per, places):
+        """Besuche: Aufenthalte mehrerer Personen am selben Ort zur selben Zeit zählen einmal."""
+        visits, tvisits = defaultdict(list), defaultdict(list)
+
+        def merge(lst, s):
+            if lst and s["start"] <= lst[-1]["end"] + 1800:
+                lst[-1]["end"] = max(lst[-1]["end"], s["end"])
+                lst[-1]["who"] = sorted({*lst[-1]["who"], s["person"]})
+            else:
+                lst.append({"start": s["start"], "end": s["end"], "who": [s["person"]]})
+
+        for s in sorted((s for i in sel for s in per[i][0] if s["place"]), key=lambda s: s["start"]):
+            merge(visits[s["place"]], s)
+            p = places.get(s["place"])
+            if p and p["town"] and (p["user_kind"] or p["kind"]) != "alltag" and s["end"] - s["start"] >= 1800:
+                merge(tvisits[p["town"]], s)
+        return visits, tvisits
 
     def build(self, year, who):
         a, b = self.window(year)
@@ -263,22 +290,14 @@ class Engine:
                 return {"img": own[0]["file"], "credit": None, "link": None}
             return {"img": row and row["img"], "credit": row and row["credit"], "link": row and row["link"]}
 
-        # Besuche: Aufenthalte beider Personen am selben Ort zur selben Zeit zählen einmal
-        visits, tvisits = defaultdict(list), defaultdict(list)
-        every = sorted((s for i in sel for s in per[i][0] if s["place"]), key=lambda s: s["start"])
-
-        def merge(lst, s):
-            if lst and s["start"] <= lst[-1]["end"] + 1800:
-                lst[-1]["end"] = max(lst[-1]["end"], s["end"])
-                lst[-1]["who"] = sorted({*lst[-1]["who"], s["person"]})
-            else:
-                lst.append({"start": s["start"], "end": s["end"], "who": [s["person"]]})
-
-        for s in every:
-            merge(visits[s["place"]], s)
-            p = places.get(s["place"])
-            if p and p["town"] and (p["user_kind"] or p["kind"]) != "alltag" and s["end"] - s["start"] >= 1800:
-                merge(tvisits[p["town"]], s)
+        visits, tvisits = self.gather(sel, per, places)
+        ids = [p["id"] for p in self.people]
+        journeys = self.journeys(sel, per, {(m["person"], m["start"]) for m in moves}, towns, places, photos)
+        kids = self.kid_rules()
+        for pid, v in visits.items():
+            for x in v:
+                x["id"] = f"visit:{pid}:{int(x['start'])}"
+                x["kids"] = self.visit_kids(kids, pid, x, journeys, ids)
 
         out = []
         for pid, v in visits.items():
@@ -298,7 +317,6 @@ class Engine:
         regions = {"states": sorted({t["state"] for t in tv if t["country"] == "DE" and t["state"]}), "countries": sorted({t["country"] for t in tv if t["country"]})}
         names = {t["country"]: t["country_name"] for t in tv}
 
-        journeys = self.journeys(sel, per, {(m["person"], m["start"]) for m in moves}, towns, places, photos)
         km = Counter()
         months, days = Counter(), defaultdict(float)
         for m in moves:
@@ -313,6 +331,8 @@ class Engine:
         fav = Counter({p["id"]: len(p["visits"]) for p in out if p["kind"] != "stadt" and not p["hidden"]}).most_common(1)
         return {
             "rev": self.rev, "year": year, "years": self.years(), "preview": self.preview, "start": self.start, "now": now, "dark": self.dark, "error": self.error,
+            "kids": [k["name"] for k in self.kids()], "firsts": self.firsts(), "questions": self.questions(journeys, out) if self.kids() else [],
+            "photos": sorted((f for l in photos.values() for f in l if f["ts"] and a <= f["ts"] < b), key=lambda f: -f["ts"]), **self.collection(journeys),
             "home": self.home, "people": self.people, "who": who, "places": out, "trips": journeys, "regions": regions, "countryNames": names,
             "stats": {"km": round(sum(km.values())), "modes": {k: round(v) for k, v in km.items()}, "months": [round(months[i]) for i in range(1, 13)],
                       "days": {k: round(v, 1) for k, v in days.items()}, "nights": sum(t["nights"] for t in journeys),
@@ -347,7 +367,7 @@ class Engine:
                     break
             else:
                 merged.append(t)
-        saved = self.db.all("SELECT * FROM trips")
+        saved, rules = self.db.all("SELECT * FROM trips"), self.kid_rules()
         out = []
         for t in merged:
             t["who"].sort(key=sel.index)
@@ -364,19 +384,18 @@ class Engine:
                 auto += " und " + towns[top[1][0]]["name"]
             meta = next((x for x in saved if abs(x["start"] - t["start"]) < 3600), None)
             key = f"trip:{int(meta['start'] if meta else t['start'])}"
-            own = photos.get(key, [])
+            inside = {f"place:{s['place']}" for s in t["stays"]} | {f"town:{i}" for i in time_in} | {"frei"}
+            own = photos.get(key, []) + [f for o in inside for f in photos.get(o, []) if f["ts"] and t["start"] - 1800 <= f["ts"] <= t["end"] + 1800]
+            own.sort(key=lambda f: (-f["star"], f["ts"] or 0))
             pids = list(dict.fromkeys(s["place"] for s in sorted(t["stays"], key=lambda s: s["start"]) if s["place"]))
             cover = {"img": own[0]["file"], "credit": None, "link": None} if own else None
-            if not cover:
-                for pid in pids:
-                    if photos.get(f"place:{pid}"):
-                        cover = {"img": photos[f"place:{pid}"][0]["file"], "credit": None, "link": None}
-                        break
             if not cover:
                 rows = [places[p] for p in pids if (places[p]["user_kind"] or places[p]["kind"]) == "sehenswert" and not places[p]["hidden"]] + [towns[i] for i, _ in top]
                 r = next((r for r in rows if r["img"]), None)
                 cover = {"img": r["img"], "credit": r["credit"], "link": r["link"]} if r else {"img": None, "credit": None, "link": None}
-            out.append({"id": key, "title": (meta and meta["title"]) or auto, "note": meta and meta["note"], "start": t["start"], "end": t["end"], "nights": t["nights"],
+            over = {k["name"]: self.rule(rules, "trip", 0, t["start"], k["name"]) for k in self.kids()}
+            out.append({"id": key, "days": self.trip_days(t), "kids": {c: extras.present(t["who"], [p["id"] for p in self.people], v) for c, v in over.items()},
+                        "title": (meta and meta["title"]) or auto, "note": meta and meta["note"], "start": t["start"], "end": t["end"], "nights": t["nights"],
                         "km": round(sum(m["km"] for m in t["moves"])), "far": round(t["far"]), "open": t["open"], "who": t["who"], "photos": own, **cover,
                         "towns": [towns[i]["name"] for i, _ in top], "places": [f"place:{p}" for p in pids],
                         "moves": [[m["person"], m["start"]] for m in sorted(t["moves"], key=lambda m: m["start"])],
@@ -405,6 +424,268 @@ class Engine:
                     cells[(round((p[0] + (q[0] - p[0]) * k / n) / 0.002), round((p[1] + (q[1] - p[1]) * k / n) / 0.0013))].add((d, m["start"]))
         return [[round(x * 0.002, 4), round(y * 0.0013, 4), len(v)] for (x, y), v in cells.items()]
 
+    # ---------- Kinder ----------
+    def kids(self):
+        return [k for k in self.o.get("kinder") or [] if k.get("name")]
+
+    def kid_rules(self):
+        return self.db.all("SELECT * FROM kids")
+
+    @staticmethod
+    def rule(rules, kind, ref, start, child):
+        r = next((r for r in rules if r["kind"] == kind and r["ref"] == ref and r["child"] == child and abs(r["start"] - start) < 3600), None)
+        return r and r["val"]
+
+    def visit_kids(self, rules, pid, v, journeys, everyone):
+        trip = next((t for t in journeys if t["start"] <= v["start"] + 60 and v["end"] <= t["end"] + 60 and set(v["who"]) & set(t["who"])), None)
+        out = {}
+        for k in self.kids():
+            r = self.rule(rules, "visit", pid, v["start"], k["name"])
+            if r is None and trip:
+                r = self.rule(rules, "trip", 0, trip["start"], k["name"])
+            out[k["name"]] = extras.present(v["who"], everyone, r)
+        return out
+
+    def set_kid(self, ident, child, val):
+        kind, *rest = ident.split(":")
+        ref, start = (int(rest[0]), float(rest[1])) if kind == "visit" else (0, float(rest[0]))
+        self.db.run("DELETE FROM kids WHERE kind=? AND ref=? AND child=? AND abs(start-?)<3600", kind, ref, child, start)
+        if val is not None:
+            self.db.run("INSERT INTO kids VALUES(?,?,?,?,?)", kind, ref, start, child, int(val))
+
+    def questions(self, journeys, places):
+        """Höchstens drei offene Fragen, ob die Kinder dabei waren."""
+        q = [{"id": t["id"], "title": t["title"], "start": t["start"], "kids": t["kids"]} for t in journeys if None in t["kids"].values() and not t["open"]]
+        for p in places:
+            if p["kind"] == "sehenswert" and not p["hidden"]:
+                q += [{"id": v["id"], "title": p["name"], "start": v["start"], "kids": v["kids"]} for v in p["visits"]
+                      if None in v["kids"].values() and not any(t["start"] <= v["start"] <= t["end"] for t in journeys)]
+        return sorted(q, key=lambda x: -x["start"])[:3]
+
+    # ---------- Wetter ----------
+    def trip_days(self, t):
+        """Je Reisetag der Ort mit dem längsten Aufenthalt zwischen 8 und 20 Uhr und dessen Wetter."""
+        out, d = [], self.day(t["start"])
+        while d <= self.day(min(t["end"], time.time())):
+            a = datetime(d.year, d.month, d.day, 8, tzinfo=self.tz).timestamp()
+            b = a + 12 * 3600
+            best = max(((min(s["end"], b) - max(s["start"], a), s["lon"], s["lat"]) for s in t["stays"]), default=None)
+            if not best or best[0] <= 0:
+                pts = [p for m in t["moves"] for p in m["path"] if self.day(p[2]) == d]
+                best = (1, *pts[len(pts) // 2][:2]) if pts else None
+            if best:
+                lat, lon = round(best[2], 1), round(best[1], 1)
+                r = self.db.one("SELECT data FROM weather WHERE day=? AND lat=? AND lon=?", d.isoformat(), lat, lon)
+                out.append({"day": d.isoformat(), "lat": lat, "lon": lon, "weather": r and json.loads(r["data"])})
+            d += timedelta(days=1)
+        return out
+
+    async def weather_some(self):
+        """Fehlende Tage holen; Werte der letzten zwei Tage gelten als vorläufig und werden später ersetzt."""
+        if time.time() < getattr(self, "weather_wait", 0):
+            return
+        now = time.time()
+        a = now - PREVIEW_DAYS * 86400 if self.preview else self.db.get("live")
+        sel, per, moves = self.selection("alle", a, now)
+        towns, places = {t["id"]: t for t in self.db.all("SELECT * FROM towns")}, {p["id"]: p for p in self.db.all("SELECT * FROM places")}
+        need, today = defaultdict(list), self.day(now)
+        final = {(r["day"], r["lat"], r["lon"]) for r in self.db.all("SELECT day, lat, lon FROM weather WHERE final=1")}
+        for t in self.journeys(sel, per, {(m["person"], m["start"]) for m in moves}, towns, places, {}):
+            for d in t["days"]:
+                if (d["day"], d["lat"], d["lon"]) not in final:
+                    need[(d["lat"], d["lon"])].append(d["day"])
+        for (lat, lon), days in list(need.items())[:20]:
+            old = [d for d in days if (today - date.fromisoformat(d)).days > 80]
+            for part, archive in ((old, True), ([d for d in days if d not in old], False)):
+                if not part:
+                    continue
+                try:
+                    got = await self.look.weather(lat, lon, min(part), max(part), archive)
+                except Exception as e:
+                    LOG.warning("Wetter noch nicht verfügbar: %s", e or type(e).__name__)
+                    self.weather_wait = now + 3600
+                    return
+                for d in part:
+                    if d in got and got[d]["code"] is not None:
+                        self.db.run("INSERT OR REPLACE INTO weather VALUES(?,?,?,?,?)", d, lat, lon, int((today - date.fromisoformat(d)).days > 2), json.dumps(got[d]))
+                self.rev += 1
+        self.weather_wait = now + 3 * 3600 if need else now + 600
+
+    # ---------- Fotos ----------
+    def locate(self, ts, lon, lat, who):
+        """Wo ein Foto entstand: (Zuordnung, Beschriftung, lon, lat). Zuordnung None = nicht übernehmen."""
+        a, b = (time.time() - PREVIEW_DAYS * 86400, time.time() + 60) if self.preview else (self.db.get("live"), time.time() + 60)
+        if not a <= ts < b:
+            return None, "vorher", None, None
+        ids = [p["id"] for p in self.people]
+        order = [who] + [i for i in ids if i != who] if who in ids else ids
+        places = {p["id"]: p for p in self.db.all("SELECT * FROM places")}
+        gps = (lon, lat) if lon is not None and lat is not None else None
+        for i in order:
+            st, mv = self.load(i, ts - 3600, ts + 3600)
+            for s in st:
+                if not s["start"] - 300 <= ts <= s["end"] + 300 or gps and geo.dist(gps, (s["lon"], s["lat"])) > 1:
+                    continue
+                if s["home"]:
+                    return None, "zuhause", None, None
+                pos = gps or (s["lon"], s["lat"])
+                p = places.get(s["place"])
+                if p:
+                    t = self.db.one("SELECT name FROM towns WHERE id=?", p["town"])
+                    label = p["user_name"] or p["name"] or "Unbekannter Halt"
+                    return f"place:{p['id']}", label + (f", {t['name']}" if t and t["name"] != label else ""), *pos
+                return "frei", "Unterwegs", *pos
+            pos = geo.track_position([], mv, ts)
+            if pos and not gps:
+                return "frei", "Unterwegs", *pos
+        if gps:
+            return (None, "zuhause", None, None) if geo.dist(gps, self.home) < 0.3 else ("frei", "Unterwegs", *gps)
+        return None, "unklar", None, None
+
+    def shot_time(self, d):
+        """Aufnahmezeit aus {local, offset} oder {utc}; ohne Zeitzone gilt die von Home Assistant."""
+        try:
+            if d.get("utc"):
+                return datetime.fromisoformat(d["utc"]).replace(tzinfo=timezone.utc).timestamp()
+            t = datetime.fromisoformat(d["local"] + (d.get("offset") or ""))
+            return (t if t.tzinfo else t.replace(tzinfo=self.tz)).timestamp()
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def plan(self, items, who):
+        have = {r["src"] for r in self.db.all("SELECT src FROM photos WHERE src IS NOT NULL")}
+        out = []
+        for d in items[:2000]:
+            ts = self.shot_time(d)
+            if d.get("src") in have:
+                out.append({"why": "doppelt"})
+            elif ts is None:
+                out.append({"why": "ohne_datum"})
+            else:
+                owner, label, lon, lat = self.locate(ts, d.get("lon"), d.get("lat"), who)
+                out.append({"owner": owner, "label": label, "ts": ts, "lon": lon, "lat": lat} if owner else {"why": label})
+        return out
+
+    # ---------- Sammlung: Abzeichen, Rekorde, erste Male (über alle Jahre) ----------
+    def everything(self):
+        """Gesamtdaten seit dem Start, zwischengespeichert bis sich etwas ändert."""
+        key = (self.rev, int(time.time() // 600), self.preview)
+        if getattr(self, "_all", (None,))[0] != key:
+            a = time.time() - PREVIEW_DAYS * 86400 if self.preview else (self.db.get("live") or self.start)
+            sel, per, moves = self.selection("alle", a, time.time())
+            towns = {t["id"]: t for t in self.db.all("SELECT * FROM towns")}
+            places = {p["id"]: p for p in self.db.all("SELECT * FROM places")}
+            visits, tvisits = self.gather(sel, per, places)
+            trips = self.journeys(sel, per, {(m["person"], m["start"]) for m in moves}, towns, places, {})
+            self._all = (key, (a, moves, towns, places, visits, tvisits, trips))
+        return self._all[1]
+
+    def collection(self, _):
+        a, moves, towns, places, visits, tvisits, trips = self.everything()
+        ht = towns.get(self.db.get("home_town"))
+        c = Counter(km=sum(m["km"] for m in moves), orte=len(tvisits), naechte=sum(t["nights"] for t in trips), flug=sum(m["mode"] == "flug" for m in moves),
+                    fotos=self.db.one("SELECT count(*) n FROM photos WHERE ts IS NULL OR ts>=?", a)["n"])
+        seen = [towns[i] for i in tvisits] + ([ht] if ht else [])
+        c["laender"] = len({t["country"] for t in seen if t["country"]})
+        c["bundesland"] = len({t["state"] for t in seen if t["country"] == "DE" and t["state"]})
+        for pid in visits:
+            p = places[pid]
+            if (p["user_kind"] or p["kind"]) == "sehenswert" and not p["hidden"]:
+                c.update(extras.tags(p["user_name"] or p["name"], p["text"]))
+        for d in {(d["day"], d["lat"], d["lon"]): d for t in trips for d in t["days"]}.values():
+            c.update(extras.day_kind(d["weather"]))
+        out = extras.badges(c)
+        want = self.o.get("kreise") or []
+        area = None
+        if want:
+            got = {places[pid]["town"] for pid in visits} | {self.db.get("home_town")}
+            norm = lambda n: (n or "").lower().replace("landkreis ", "").replace("stadt ", "").strip()
+            have = {norm(towns[t]["county"]) if "landkreis" in (towns[t]["county"] or "").lower() else "stadt " + norm(towns[t]["county"]) for t in got if t in towns}
+            items = [{"name": k, "on": (("stadt " + norm(k)) if k.lower().startswith("stadt ") else norm(k)) in have} for k in want]
+            area = {"title": self.o.get("sammelgebiet") or "Landkreise", "items": items}
+        pts = [(p, m) for m in moves for p in m["path"]]
+        rec = []
+        if pts:
+            names = [(t["lon"], t["lat"], t["name"]) for t in towns.values()]
+            for title, f in (("Nördlichster Punkt", lambda p: p[1]), ("Südlichster Punkt", lambda p: -p[1]), ("Östlichster Punkt", lambda p: p[0]), ("Westlichster Punkt", lambda p: -p[0])):
+                p = max(pts, key=lambda x: f(x[0]))[0]
+                near = min(((geo.dist(p, n), n[2]) for n in names), default=(99, None))
+                rec.append({"title": title, "lon": p[0], "lat": p[1], "ts": p[2], "name": near[1] if near[0] < 20 else None})
+        return {"badges": out, "area": area, "records": rec}
+
+    def firsts(self):
+        """Vorschläge aus Besuchen plus eigene Einträge. Je Kind und Anlass zählt der früheste."""
+        kids = self.kids()
+        if not kids:
+            return []
+        a, moves, towns, places, visits, tvisits, trips = self.everything()
+        saved = {r["key"]: r for r in self.db.all("SELECT * FROM firsts")}
+        ht = towns.get(self.db.get("home_town")) or {}
+        rules, everyone = self.kid_rules(), [p["id"] for p in self.people]
+        found = {}
+        LABEL = {"burg": "Erste Burg", "museum": "Erstes Museum", "tiere": "Zum ersten Mal im Zoo oder Tierpark", "berg": "Erster Ausflug auf den Berg", "wasser": "Zum ersten Mal am See oder im Bad",
+                 "park": "Erster Freizeitpark", "bahn": "Erste besondere Bahnfahrt"}
+
+        def add(child, cat, title, ts, owner):
+            k = f"{child}|{cat}"
+            if k not in found or ts < found[k]["ts"]:
+                found[k] = {"key": k, "child": child, "title": title, "ts": ts, "owner": owner}
+
+        for pid, vs in visits.items():
+            p = places[pid]
+            t = towns.get(p["town"]) or {}
+            kind = p["user_kind"] or p["kind"]
+            for v in vs:
+                here = [c for c, on in self.visit_kids(rules, pid, v, trips, everyone).items() if on]
+                for c in here:
+                    o = f"place:{pid}"
+                    if kind == "sehenswert" and not p["hidden"]:
+                        for g in extras.tags(p["user_name"] or p["name"], p["text"]) & LABEL.keys():
+                            add(c, g, LABEL[g], v["start"], o)
+                    if kind != "alltag" and v["end"] - v["start"] >= 1800:
+                        if t.get("country") and ht.get("country") and t["country"] != ht["country"]:
+                            add(c, "land-" + t["country"], f"Zum ersten Mal in {t['country_name']}", v["start"], f"town:{p['town']}")
+                        elif t.get("state") and ht.get("state") and t["state"] != ht["state"]:
+                            add(c, "bl-" + t["state"], f"Zum ersten Mal in {t['state_name']}", v["start"], f"town:{p['town']}")
+                        if extras.by_sea(t.get("text")):
+                            add(c, "meer", "Zum ersten Mal am Meer", v["start"], f"town:{p['town']}")
+        for t in trips:
+            for c, on in t["kids"].items():
+                if on:
+                    if t["nights"]:
+                        add(c, "nacht", "Erste Reise mit Übernachtung", t["start"], t["id"])
+                    for m in moves:
+                        if m["mode"] in ("flug", "schiff", "bahn") and [m["person"], m["start"]] in t["moves"]:
+                            add(c, m["mode"], {"flug": "Erster Flug", "schiff": "Erste Schifffahrt", "bahn": "Erste Zugfahrt"}[m["mode"]], m["start"], t["id"])
+        born = {k["name"]: k.get("geburtstag") for k in kids}
+        photos = self.photos()
+        out = []
+        for f in list(found.values()) + [r for r in saved.values() if r["key"].startswith("eigen|")]:
+            r = saved.get(f["key"])
+            if r and r["status"] == "nein" or f["child"] not in born or f["ts"] < a - 86400 * (366 * 5 if f["key"].startswith("eigen|") else 0):
+                continue
+            if r and r["status"] == "ja":
+                f = {**f, "title": r["title"] or f["title"], "ts": r["ts"] or f["ts"], "owner": r["owner"] or f["owner"]}   # bestätigt bleibt, wie es war
+            day = self.day(f["ts"])
+            try:
+                old = extras.age(born[f["child"]], day) if born[f["child"]] else None
+            except ValueError:
+                old = None
+            own = [x for x in photos.get(f["owner"], []) if x["ts"] is None or self.day(x["ts"]) == day]
+            row = None
+            if (f["owner"] or "").startswith(("place:", "town:")):
+                row = (places if f["owner"][0] == "p" else towns).get(int(f["owner"].split(":")[1]))
+            name = row and (row.get("user_name") or row["name"])
+            out.append({"key": f["key"], "child": f["child"], "title": f["title"], "ts": f["ts"], "owner": f["owner"], "age": old, "sure": bool(r and r["status"] == "ja"),
+                        "place": name, "img": own[0]["file"] if own else row and row["img"], "own": bool(own)})
+        return sorted(out, key=lambda f: -f["ts"])
+
+    def confirm_first(self, key, status):
+        f = next((x for x in self.firsts() if x["key"] == key), None)
+        if f:
+            self.db.run("INSERT OR REPLACE INTO firsts VALUES(?,?,?,?,?,?)", key, f["child"], f["title"], f["ts"], f["owner"], status)
+        return bool(f)
+
     def log_status(self):
         """Nur Anzahlen, keine Orte oder Koordinaten."""
         c = lambda sql: self.db.one("SELECT count(*) n FROM " + sql)["n"]
@@ -413,9 +694,10 @@ class Engine:
         except Exception:
             LOG.exception("Auswertung fehlgeschlagen")
             return
-        LOG.info("Status: %s, %d Personen, %d Punkte, %d Aufenthalte, %d Fahrten, %d Reisen, %d km; Orte %d von %d nachgeschlagen, %d Städte (%d mit Bild), %d Sehenswürdigkeiten",
+        LOG.info("Status: %s, %d Personen, %d Punkte, %d Aufenthalte, %d Fahrten, %d Reisen, %d km; Orte %d von %d nachgeschlagen, %d Städte (%d mit Bild), %d Sehenswürdigkeiten; Wetter %d Tage, %d Fotos, %d Kinder, %d erste Male, %d Abzeichen",
                  "Vorschau" if self.preview else "läuft", len(self.people), c("points"), c("stays"), c("moves"), len(b["trips"]) if b else 0, b["stats"]["km"] if b else 0,
-                 c("places WHERE done=1"), c("places"), c("towns"), c("towns WHERE img IS NOT NULL"), c("places WHERE kind='sehenswert'"))
+                 c("places WHERE done=1"), c("places"), c("towns"), c("towns WHERE img IS NOT NULL"), c("places WHERE kind='sehenswert'"),
+                 c("weather"), c("photos"), len(self.kids()), len(b["firsts"]) if b else 0, sum(x["level"] > 0 for x in b["badges"]) if b else 0)
 
     async def loop(self):
         n = 0
@@ -429,6 +711,10 @@ class Engine:
                 self.error = str(e) or type(e).__name__
             else:
                 await self.lookup_some()
+                try:
+                    await self.weather_some()
+                except Exception:
+                    LOG.exception("Wetterabruf fehlgeschlagen")
             if n % 60 == 0 or (n < 60 and n % 5 == 0):
                 self.log_status()
             n += 1

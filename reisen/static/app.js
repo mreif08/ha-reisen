@@ -1,4 +1,6 @@
 import * as Karte from './map.js';
+import {photoInfo, shrink} from './exif.js';
+import {weather, nail, LEVEL} from './art.js';
 let M = Karte;
 
 const $ = s => document.querySelector(s);
@@ -9,12 +11,12 @@ const time = t => D(t, {hour: '2-digit', minute: '2-digit'});
 const dm = t => D(t, {day: 'numeric', month: 'long'});
 const img = f => f.startsWith('data:') ? f : 'bilder/' + f;
 const plural = (n, one, many) => `${nf(n)} ${n === 1 ? one : many}`;
-const VIEWS = {start: 'Übersicht', reisen: 'Reisen', orte: 'Orte', laender: 'Rubbelkarte', rueckblick: 'Rückblick'};
+const VIEWS = {start: 'Übersicht', reisen: 'Reisen', fotos: 'Fotos', orte: 'Orte', sammlung: 'Sammlung', rueckblick: 'Rückblick'};
 const MODES = {auto: 'Auto', bahn: 'Bahn', rad: 'Fahrrad', fuss: 'Zu Fuß', schiff: 'Schiff', flug: 'Flug'};
 const KINDS = {sehenswert: 'Sehenswürdigkeit', ort: 'Halt', alltag: 'Alltag'};
 const mem = {get(k, d) { try { return localStorage.getItem('reisen.' + k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('reisen.' + k, v); } catch {} }};
 
-let S, tracks, year = '', who = mem.get('who', 'alle'), lookMode = mem.get('look', 'auto'), filter = 'alle', dark = null, ready = false, player = null, shapes;
+let S, tracks, year = '', who = mem.get('who', 'alle'), lookMode = mem.get('look', 'auto'), filter = 'alle', dark = null, ready = false, player = null, shapes, part = 'abzeichen', child = '';
 
 const api = async (path, opt) => { const r = await fetch('api/' + path, opt); if (!r.ok) throw new Error('Fehler ' + r.status); return r.json(); };
 const q = () => `?year=${year}&who=${encodeURIComponent(who)}`;
@@ -39,7 +41,7 @@ async function load(force) {
     const [t, h] = await Promise.all([api('tracks' + q()), api('heat' + q())]);
     tracks = t;
     M.setData(t, h, S.people.map(p => p.id));
-    M.setPlaces(S.places, img);
+    M.setPlaces(S.places, S.photos, img, openPhoto);
     chrome();
     if (!$('#sheet').open && !player?.on) render(force !== 'keep');
   }
@@ -82,10 +84,22 @@ const VIEW = {
     return `<section class="lead">${head}</section>
       ${S.preview ? `<p class="notice">Das ist eine Vorschau mit den letzten Tagen. Zum Start wird sie geleert und alles zählt ab null.</p>` : ''}
       ${S.error ? `<p class="notice">Home Assistant antwortet gerade nicht. Gezeigt wird der letzte Stand.</p>` : ''}
+      ${S.questions.map(question).join('')}
       ${t.length ? `<section><div class="head"><h2>${t[0].open ? 'Gerade unterwegs' : 'Letzte Reise'}</h2>${t.length > 1 ? '<a class="link" href="#reisen">Alle Reisen</a>' : ''}</div>${tripCard(t[0])}</section>` : ''}
       ${strip.length ? `<section><div class="head"><h2>Zuletzt besucht</h2><a class="link" href="#orte">Alle Orte</a></div><div class="strip">${strip.map(placeCard).join('')}</div></section>` : ''}`;
   },
   reisen: () => `<section class="lead"><h1>Reisen</h1></section>${S.trips.length ? `<div class="trips">${S.trips.map(tripCard).join('')}</div>` : '<p class="empty">Noch keine Reise. Ausflüge mit Übernachtung oder weiter weg erscheinen hier von selbst.</p>'}`,
+  fotos() {
+    const g = {};
+    for (const f of S.photos) (g[D(f.ts, {day: 'numeric', month: 'long', year: 'numeric'})] ??= []).push(f);
+    return `<section class="lead"><h1>Fotos</h1><p>Wählt Bilder vom Handy aus. Die App erkennt an der Aufnahmezeit, wo sie entstanden sind.</p><div>${pickButton()}</div></section>
+      ${Object.entries(g).map(([d, l]) => `<section><h3 style="margin-bottom:8px">${d}</h3>${wall(l)}</section>`).join('') || '<p class="empty">Noch keine Fotos in diesem Zeitraum.</p>'}`;
+  },
+  sammlung() {
+    const tabs = {abzeichen: 'Abzeichen', ...(S.kids.length ? {male: 'Erste Male'} : {}), karte: 'Rubbelkarte'};
+    if (!tabs[part]) part = 'abzeichen';
+    return `<div class="chips">${Object.entries(tabs).map(([k, v]) => `<button data-part="${k}" aria-pressed="${k === part}">${v}</button>`).join('')}</div>${{abzeichen: badgeView, male: firstsView, karte: VIEW.laender}[part]()}`;
+  },
   orte() {
     const f = {alle: 'Highlights', stadt: 'Städte', sehenswert: 'Sehenswertes', alltag: 'Alltag', ort: 'Weitere Halte', weg: 'Ausgeblendet'};
     const pick = k => k === 'alle' ? pretty() : k === 'weg' ? S.places.filter(p => p.hidden) : shown().filter(p => p.kind === k);
@@ -95,7 +109,7 @@ const VIEW = {
       ${l.length ? `<div class="album">${l.map(placeCard).join('')}</div>` : `<p class="empty">${hint}</p>`}`;
   },
   laender() {
-    if (!shapes) { Promise.all(['states', 'europe'].map(f => fetch(`static/${f}.json`).then(r => r.json()))).then(s => { shapes = s; if (route() === 'laender') render(); }); return '<p class="empty">Rubbelkarte wird geladen …</p>'; }
+    if (!shapes) { Promise.all(['states', 'europe'].map(f => fetch(`static/${f}.json`).then(r => r.json()))).then(s => { shapes = s; if (route() === 'sammlung') render(false); }); return '<p class="empty">Rubbelkarte wird geladen …</p>'; }
     const [st, eu] = shapes, R = S.regions, extra = R.countries.filter(c => !eu.items.some(i => i.id === c));
     const svg = (m, on, label) => `<div class="scratch dim"><svg viewBox="${m.viewBox}" role="img" aria-label="${label}">${[...m.items].sort((a, b) => on.includes(a.id) - on.includes(b.id)).map(i => `<path d="${i.d}" class="${on.includes(i.id) ? 'on' : ''}"><title>${esc(i.name)}</title></path>`).join('')}</svg></div>`;
     const plate = n => `<span class="sign stadt">${esc(n)}</span>`;
@@ -121,6 +135,7 @@ const VIEW = {
       ${s.nights ? `<section class="lead"><h2>${plural(s.nights, 'Nacht', 'Nächte')} auf Reisen</h2></section>` : ''}
       ${S.preview ? '' : `<section><h2>Kilometer je Monat</h2><div class="bars">${s.months.map((m, i) => `<div>${m ? nf(m) : ''}<i style="height:${m / mx * 78}%"></i>${names[i]}</div>`).join('')}</div></section>
       <section><h2>Tage auf Achse</h2><div class="cal" role="img" aria-label="Kalender der gefahrenen Kilometer">${cal}</div></section>`}
+      ${weatherStory()}
       <section><h2>So wart ihr unterwegs</h2><ul class="modes">${Object.entries(s.modes).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<li><span>${MODES[k]}</span><span>${nf(v)} km</span></li>`).join('')}</ul></section></div>`;
   },
 };
@@ -132,16 +147,131 @@ function tripView(id) {
     ...t.stays.map(([s, e, p]) => ({s, e, p: place(p)})).filter(x => x.p && !x.p.hidden)].sort((a, b) => a.s - b.s);
   const seen = [], days = {};
   for (const e of ev) {
-    if (e.p) { const l = seen.at(-1); if (l && l.p === e.p) { l.e = Math.max(l.e, e.e); continue; } seen.push(e); } else seen.push(e);
-    (days[D(e.s, {weekday: 'long', day: 'numeric', month: 'long'})] ??= []).push(e);
+    if (e.p) { const l = seen.find(x => x.p === e.p && e.s <= x.e + 900); if (l) { l.e = Math.max(l.e, e.e); continue; } } seen.push(e);
+    (days[iso(e.s)] ??= []).push(e);
   }
+  for (const p of t.photos) if (p.ts) days[iso(p.ts)] ??= [];
+  const wx = Object.fromEntries(t.days.map(d => [d.day, d.weather]));
   return `<section>${pic(t, `<span class="sign stadt big">${esc(t.title)}</span>`, 'hero')}${credit(t)}</section>
     <section class="lead"><p>${span(t)}, ${nf(t.km)} km${t.nights ? ', ' + plural(t.nights, 'Nacht', 'Nächte') : ''}. Weitester Punkt: ${nf(t.far)} km von zu Hause.</p>${t.note ? `<p>${esc(t.note)}</p>` : ''}
-    <div class="row"><button class="btn" data-edit="${t.id}">Reise bearbeiten</button></div></section>
-    ${t.photos.length > 1 ? `<div class="shots">${t.photos.map(p => `<img src="${img(p.file)}" alt="" loading="lazy">`).join('')}</div>` : ''}
-    ${Object.entries(days).map(([d, l]) => `<section class="day"><h3>${d}</h3>${l.map(e => e.p
+    ${kidRow(t.id, t.kids)}
+    <div class="row">${pickButton()}<button class="btn" data-edit="${t.id}">Reise bearbeiten</button></div></section>
+    ${t.photos.some(p => !p.ts) ? wall(t.photos.filter(p => !p.ts)) : ''}
+    ${Object.entries(days).sort().map(([d, l]) => `<section class="day"><div class="dayhead"><h3>${D(noon(d), {weekday: 'long', day: 'numeric', month: 'long'})}</h3>${weather(wx[d])}</div>${wall(t.photos.filter(p => p.ts && iso(p.ts) === d).sort((a, b) => a.ts - b.ts))}${l.map(e => e.p
       ? `<div class="step stop"><time>${time(e.s)}</time><div><button class="place" data-place="${e.p.id}">${e.p.img && e.p.kind === 'sehenswert' ? pic(e.p, sign(e.p)) : sign(e.p)}</button><span class="small soft">bis ${D(e.e, {weekday: 'short'})} ${time(e.e)}</span></div></div>`
-      : `<div class="step"><time>${time(e.s)}</time><div><select data-mode="${esc(e.f.id)}" aria-label="Verkehrsmittel">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${k === e.f.mode ? 'selected' : ''}>${v}</option>`).join('')}</select><br><span class="small soft">${e.f.km.toLocaleString('de-DE')} km in ${dur(e.f.end - e.f.start)}</span></div></div>`).join('')}</section>`).join('')}`;
+      : `<div class="step"><time>${time(e.s)}</time><div><select data-mode="${esc(e.f.id)}" aria-label="Verkehrsmittel">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${k === e.f.mode ? 'selected' : ''}>${v}</option>`).join('')}</select><br><span class="small soft">${e.f.km.toLocaleString('de-DE')} km in ${dur(e.f.end - e.f.start)}</span></div></div>`).join('')}</section>`).join('')}
+    ${t.days.some(d => d.weather) ? '<p class="credit">Wetterdaten: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>, CC BY 4.0</p>' : ''}`;
+}
+const iso = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const noon = d => new Date(d + 'T12:00').getTime() / 1000;
+const wall = l => l.length ? `<div class="wall">${l.map(f => `<button data-photo="${f.id}" aria-label="Foto ansehen"><img src="${img(f.thumb || f.file)}" alt="" loading="lazy"></button>`).join('')}</div>` : '';
+const pickButton = () => `<label class="btn main file">Fotos hinzufügen<input type="file" accept="image/*" multiple data-pick hidden></label>`;
+
+// Kinder: gedrückt = dabei, gestrichelt = noch offen
+const kidRow = (id, k) => S.kids.length ? `<div class="row kids"><span>Kinder dabei?</span>${S.kids.map(n => `<button class="kid ${k[n] == null ? 'open' : ''}" data-kid="${esc(n)}" data-ref="${id}" aria-pressed="${k[n] === true}">${esc(n)}</button>`).join('')}</div>` : '';
+const question = q => { const n = S.kids; return `<section class="notice ask"><p><b>${esc(q.title)}</b>, ${dm(q.start)}: Waren die Kinder dabei?</p><div class="row">
+  <button class="btn main" data-ask="${q.id}" data-with="${esc(JSON.stringify(n))}">${n.length > 1 ? (n.length === 2 ? 'Beide' : 'Alle') : 'Ja'}</button>${n.length > 1 ? n.map(x => `<button class="btn" data-ask="${q.id}" data-with="${esc(JSON.stringify([x]))}">Nur ${esc(x)}</button>`).join('') : ''}<button class="btn" data-ask="${q.id}" data-with="[]">Nein</button></div></section>`; };
+
+function badgeView() {
+  const got = S.badges.filter(b => b.level), open = S.badges.filter(b => !b.level);
+  const card = b => `<div class="badge">${nail(b)}<b>${b.title}</b><span class="small soft">${b.level ? LEVEL[b.level] + ', ' : ''}${nf(b.n)} ${b.next ? `von ${nf(b.next)} ` : ''}${b.unit}</span></div>`;
+  const a = S.area, on = a ? a.items.filter(i => i.on).length : 0;
+  return `<section class="lead"><h1>Abzeichen</h1><p>${got.length ? `${plural(got.length, 'Stocknagel', 'Stocknägel')} am Wanderstock. ` : 'Euer Wanderstock ist noch leer. '}Gezählt wird über alle Jahre.</p></section>
+    ${got.length ? `<div class="badges">${got.map(card).join('')}</div>` : ''}
+    ${a ? `<section><h2>${esc(a.title)}: ${on} von ${a.items.length}</h2><div class="names">${a.items.map(i => `<span class="sign ${i.on ? 'stadt' : 'off'}">${esc(i.name)}</span>`).join('')}</div></section>` : ''}
+    ${S.records.length ? `<section><h2>Eure Rekorde</h2><ul class="modes">${S.records.map(r => `<li><span>${r.title}</span><button class="link" style="padding:0" data-fly="${r.lon},${r.lat}">${esc(r.name || 'auf der Karte')}</button></li>`).join('')}</ul></section>` : ''}
+    ${open.length ? `<section><h2>Noch zu holen</h2><div class="badges" style="margin-top:14px">${open.map(card).join('')}</div></section>` : ''}`;
+}
+function firstsView() {
+  const l = S.firsts.filter(f => !child || f.child === child), sure = l.filter(f => f.sure), maybe = l.filter(f => !f.sure);
+  const card = f => `<article class="first">${f.img ? `<div class="pic"><img src="${img(f.img)}" alt="" loading="lazy"></div>` : ''}<div><h3>${esc(f.title)}</h3><p>${esc(f.child)}${f.age ? ` mit ${f.age}` : ''}</p>
+    <p class="small soft">${D(f.ts, {day: 'numeric', month: 'long', year: 'numeric'})}${f.place ? ', ' + esc(f.place) : ''}</p>
+    ${f.sure ? `<button class="link small" data-first="${esc(f.key)}" data-status="nein">Entfernen</button>` : `<div class="row"><button class="btn main" data-first="${esc(f.key)}" data-status="ja">Stimmt</button><button class="btn" data-first="${esc(f.key)}" data-status="nein">War schon früher</button></div>`}</div></article>`;
+  return `<section class="lead"><h1>Erste Male</h1><p>Die App schlägt vor, ihr entscheidet.</p><div><button class="btn" data-newfirst>Eigenes erstes Mal eintragen</button></div></section>
+    ${S.kids.length > 1 ? `<div class="chips"><button data-child="" aria-pressed="${!child}">Alle</button>${S.kids.map(k => `<button data-child="${esc(k)}" aria-pressed="${child === k}">${esc(k)}</button>`).join('')}</div>` : ''}
+    ${maybe.length ? `<section><h2>War das ein erstes Mal?</h2><div class="firsts">${maybe.map(card).join('')}</div></section>` : ''}
+    ${sure.length ? `<section><h2>Festgehalten</h2><div class="firsts">${sure.map(card).join('')}</div></section>` : ''}
+    ${l.length ? '' : '<p class="empty">Noch nichts. Vorschläge kommen, sobald die Kinder irgendwo dabei waren.</p>'}`;
+}
+function newFirst() {
+  const d = $('#sheet'); d.className = '';
+  d.innerHTML = `<button class="x" aria-label="Schließen">×</button><div class="body" style="padding-top:28px"><h2>Erstes Mal eintragen</h2>
+    <label>Wer?<select data-c>${S.kids.map(k => `<option>${esc(k)}</option>`).join('')}</select></label><label>Was?<input type="text" data-t maxlength="120" placeholder="Zum ersten Mal Eis gegessen"></label>
+    <label>Wann?<input type="date" data-d value="${iso(S.now)}" max="${iso(S.now)}"></label>
+    <label>Wo? (zeigt dessen Bild)<select data-o><option value="">Ohne Ort</option>${shown().slice(0, 60).map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>
+    <button class="btn main" data-save>Eintragen</button><p class="small" role="status"></p></div>`;
+  d.querySelector('.x').onclick = () => d.close(); const v = k => d.querySelector(`[data-${k}]`).value;
+  d.querySelector('[data-save]').onclick = () => v('t').trim() ? post(d, {id: 'first', add: {child: v('c'), title: v('t'), day: v('d'), owner: v('o') || null}}, () => d.close()) : say(d, 'Schreibt kurz auf, was passiert ist.');
+  d.showModal();
+}
+function weatherStory() {
+  const d = S.trips.flatMap(t => t.days.filter(x => x.weather?.max != null).map(x => ({...x.weather, day: x.day, t}))); if (d.length < 2) return '';
+  const hot = d.reduce((a, b) => b.max > a.max ? b : a), cold = d.reduce((a, b) => b.min < a.min ? b : a), g = n => `${Math.round(n)} Grad`.replace('-', '−');
+  const line = (x, n) => `${g(n)}, ${dm(noon(x.day))}, <a href="#${x.t.id}" style="color:inherit">${esc(x.t.title)}</a>`;
+  return `<section><h2>Reisewetter</h2><ul class="modes"><li><span>Wärmster Tag</span><span>${line(hot, hot.max)}</span></li><li><span>Kälteste Nacht</span><span>${line(cold, cold.min)}</span></li><li><span>Trockene Reisetage</span><span>${d.filter(x => (x.rain || 0) < 1).length} von ${d.length}</span></li></ul><p class="credit" style="margin-top:8px">Open-Meteo.com, CC BY 4.0</p></section>`;
+}
+
+// Fotos zuordnen und hochladen
+async function importPhotos(files) {
+  const d = $('#sheet'); d.className = ''; let stopIt = false;
+  const show = h => { d.innerHTML = `<button class="x" aria-label="Schließen">×</button><div class="body" style="padding-top:28px">${h}</div>`; d.querySelector('.x').onclick = () => { stopIt = true; d.close(); }; };
+  show(`<h2>${plural(files.length, 'Foto wird', 'Fotos werden')} gelesen …</h2>`); if (!d.open) d.showModal();
+  const info = []; for (const f of files) info.push(await photoInfo(f));
+  let from = mem.get('phone', S.people[0]?.id), plan;
+  const WHY = {zuhause: 'zu Hause aufgenommen', vorher: S.preview ? 'älter als die Vorschau' : 'vor dem Start aufgenommen', doppelt: 'schon vorhanden', ohne_datum: 'ohne Aufnahmedatum', unklar: 'ohne passenden Standort'};
+  const review = async () => {
+    try { plan = await api('plan', {method: 'POST', body: JSON.stringify({items: info, who: from})}); } catch { show('<h2>Keine Verbindung zur App</h2><p>Versucht es gleich noch einmal.</p>'); return; }
+    const n = plan.filter(p => p.owner).length, g = {}, w = {};
+    for (const p of plan) if (p.owner) g[p.label] = (g[p.label] || 0) + 1; else w[p.why] = (w[p.why] || 0) + 1;
+    show(`<h2>${n ? `${plural(n, 'Foto passt', 'Fotos passen')} zu euren Wegen` : 'Kein Foto passt zu euren Wegen'}</h2>
+      ${S.preview && n ? '<p class="notice">Ihr seid noch in der Vorschau. Diese Fotos verschwinden am Starttag aus der Ansicht.</p>' : ''}
+      ${S.people.length > 1 ? `<label>Von wessen Handy?<select data-from>${S.people.map(p => `<option value="${esc(p.id)}" ${p.id === from ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
+      ${n ? `<ul class="modes">${Object.entries(g).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<li><span>${esc(k)}</span><span>${v}</span></li>`).join('')}</ul>` : ''}
+      ${Object.keys(w).length ? `<div><h3>Bleiben draußen</h3>${Object.entries(w).map(([k, v]) => `<p>${v} ${WHY[k]}</p>`).join('')}${w.ohne_datum || w.unklar ? '<p class="small soft">Ohne Datum oder Standort? Öffnet den passenden Ort und fügt das Foto dort hinzu.</p>' : ''}</div>` : ''}
+      <div class="row">${n ? `<button class="btn main" data-go>${plural(n, 'Foto', 'Fotos')} hochladen</button>` : ''}<button class="btn" data-no>Abbrechen</button></div>`);
+    d.querySelector('[data-no]').onclick = () => d.close();
+    const s = d.querySelector('[data-from]'); if (s) s.onchange = () => { from = s.value; mem.set('phone', from); review(); };
+    const go = d.querySelector('[data-go]'); if (go) go.onclick = async () => {
+      show(`<h2>Fotos werden hochgeladen</h2><progress max="${n}" value="0"></progress><p class="small" role="status">Lasst diese Seite so lange offen.</p>`);
+      let ok = 0, bad = 0;
+      for (let i = 0; i < files.length && !stopIt; i++) if (plan[i].owner) {
+        try { await upload(files[i], {id: plan[i].owner, ts: plan[i].ts, lon: plan[i].lon, lat: plan[i].lat, src: info[i].src}); ok++; } catch (e) { console.warn(e); bad++; }
+        const b = d.querySelector('progress'); if (b) b.value = ok + bad;
+      }
+      await reload();
+      if (!stopIt) { show(`<h2>${plural(ok, 'Foto', 'Fotos')} hinzugefügt</h2>${bad ? `<p>${bad} ließen sich nicht lesen oder hochladen. JPEG, PNG und WebP funktionieren überall.</p>` : ''}<button class="btn main" data-ok>Fertig</button>`); d.querySelector('[data-ok]').onclick = () => d.close(); }
+    };
+  };
+  await review();
+}
+async function upload(file, meta) {
+  const p = new URLSearchParams(Object.entries(meta).filter(([, v]) => v != null));
+  const r = await api('photo?' + p, {method: 'POST', body: await shrink(file, 1800, .82)});
+  try { await api(`photo/${r.id}/klein`, {method: 'POST', body: await shrink(file, 480, .76)}); } catch { /* Vorschaubild ist verzichtbar */ }
+}
+function openPhoto(id) {
+  const r = route(), trip = S.trips.find(t => t.id === r), all = (trip ? [...trip.photos].filter(p => p.ts) : [...S.photos]).sort((a, b) => a.ts - b.ts);
+  let i = all.findIndex(p => p.id === id); if (i < 0) { all.push(S.photos.find(p => p.id === id) || S.places.flatMap(p => p.photos).concat(S.trips.flatMap(t => t.photos)).find(p => p.id === id)); i = all.length - 1; }
+  const d = $('#sheet'); d.className = 'light';
+  const show = () => {
+    const f = all[i], p = place(f.owner), near = S.places.filter(x => !x.hidden && (x.id === f.owner || f.ts && x.visits.some(v => v.start - 43200 < f.ts && f.ts < v.end + 43200)));
+    d.innerHTML = `<button class="x" aria-label="Schließen">×</button><img class="full" src="${img(f.file)}" alt=""><div class="body">
+      <p>${p ? sign(p) + ' ' : ''}${f.ts ? D(f.ts, {weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit'}) : ''}</p>
+      <div class="row"><button class="btn" data-prev ${i ? '' : 'disabled'}>Zurück</button><button class="btn" data-next ${i < all.length - 1 ? '' : 'disabled'}>Weiter</button><button class="btn" data-star aria-pressed="${!!f.star}">${f.star ? 'Ist Titelbild' : 'Als Titelbild'}</button></div>
+      <label>Gehört zu<select data-own><option value="frei" ${f.owner === 'frei' ? 'selected' : ''}>Unterwegs</option>${near.map(x => `<option value="${x.id}" ${x.id === f.owner ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}${near.some(x => x.id === f.owner) || f.owner === 'frei' ? '' : `<option value="${f.owner}" selected>Diese Reise</option>`}</select></label>
+      <div><button class="link" data-del="${f.id}">Löschen</button></div><p class="small" role="status"></p></div>`;
+    d.querySelector('.x').onclick = () => d.close();
+    d.querySelector('[data-prev]').onclick = () => { i--; show(); }; d.querySelector('[data-next]').onclick = () => { i++; show(); };
+    d.querySelector('[data-star]').onclick = () => post(d, {id: 'photo:' + f.id, star: !f.star}, () => { f.star = !f.star; show(); });
+    d.querySelector('[data-own]').onchange = e => { const o = e.target.value; post(d, {id: 'photo:' + f.id, owner: o}, () => { f.owner = o; show(); }); };
+    d.querySelector('[data-del]').onclick = async e => {
+      if (e.target.textContent === 'Löschen') { e.target.textContent = 'Wirklich löschen?'; return; }
+      try { await api('photo/' + f.id, {method: 'DELETE'}); all.splice(i, 1); await reload(); if (!all.length) d.close(); else { i = Math.min(i, all.length - 1); show(); } } catch { say(d, 'Das Foto ließ sich nicht löschen.'); }
+    };
+  };
+  show(); if (!d.open) d.showModal();
+  let x0 = null; d.ontouchstart = e => { x0 = e.target.classList.contains('full') ? e.touches[0].clientX : null; };
+  d.ontouchend = e => { if (x0 == null || d.className !== 'light') return; const k = e.changedTouches[0].clientX - x0; if (k > 60 && i) { i--; show(); } if (k < -60 && i < all.length - 1) { i++; show(); } };
 }
 const dur = s => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 
@@ -197,10 +327,10 @@ function stop() { if (player) { player.on = false; const b = $('#player button')
 // Fenster zum Ansehen und Bearbeiten
 function openPlace(id) {
   const p = place(id); if (!p) return;
-  const d = $('#sheet'), v = [...p.visits].reverse();
+  const d = $('#sheet'), v = [...p.visits].reverse(); d.className = '';
   d.innerHTML = `<button class="x" aria-label="Schließen">×</button>${pic(p, sign(p, true))}<div class="body">
     ${credit(p)}${p.town && p.town !== p.name ? `<p class="soft">${esc(p.town)}</p>` : ''}${p.text ? `<p>${esc(p.text)}</p><p class="credit">Text: Wikipedia, CC BY-SA 4.0</p>` : ''}
-    <div><h3>${plural(v.length, 'Besuch', 'Besuche')}</h3>${v.slice(0, 6).map(x => `<p>${D(x.start, {weekday: 'short', day: 'numeric', month: 'long'})}, ${time(x.start)} <span class="soft">für ${dur(x.end - x.start)}</span></p>`).join('')}${v.length > 6 ? `<p class="soft">und ${v.length - 6} weitere</p>` : ''}</div>
+    <div><h3>${plural(v.length, 'Besuch', 'Besuche')}</h3>${v.slice(0, 6).map(x => `<p>${D(x.start, {weekday: 'short', day: 'numeric', month: 'long'})}, ${time(x.start)} <span class="soft">für ${dur(x.end - x.start)}</span></p>${x.kids && p.kind !== 'alltag' ? kidRow(x.id, x.kids) : ''}`).join('')}${v.length > 6 ? `<p class="soft">und ${v.length - 6} weitere</p>` : ''}</div>
     ${shots(p)}
     <div class="row"><label class="btn main" style="display:inline-flex;align-items:center;cursor:pointer">Foto hinzufügen<input type="file" accept="image/*" multiple hidden></label><button class="btn" data-go>Auf der Karte zeigen</button></div>
     ${p.id.startsWith('place:') ? `${p.nearby.length ? `<label>Was habt ihr hier besucht?<select data-sight><option value="">Bitte wählen</option>${p.nearby.map(n => `<option ${n === p.name ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : ''}
@@ -219,7 +349,7 @@ function openPlace(id) {
   if (!d.open) d.showModal(); d.scrollTop = 0;
 }
 function editTrip(id) {
-  const t = S.trips.find(x => x.id === id), d = $('#sheet');
+  const t = S.trips.find(x => x.id === id), d = $('#sheet'); d.className = '';
   d.innerHTML = `<button class="x" aria-label="Schließen">×</button><div class="body" style="padding-top:28px"><h2>Reise bearbeiten</h2>
     <label>Titel<input type="text" data-title maxlength="80" value="${esc(t.title)}"></label><label>Notiz<textarea data-note rows="4" maxlength="500">${esc(t.note)}</textarea></label>${shots(t)}
     <div class="row"><button class="btn main" data-save>Speichern</button><label class="btn" style="display:inline-flex;align-items:center;cursor:pointer">Foto hinzufügen<input type="file" accept="image/*" multiple hidden></label></div><p class="small" role="status"></p></div>`;
@@ -227,7 +357,7 @@ function editTrip(id) {
   d.querySelector('[data-save]').onclick = () => post(d, {id, title: d.querySelector('[data-title]').value === t.title ? undefined : d.querySelector('[data-title]').value, note: d.querySelector('[data-note]').value}, () => d.close());
   if (!d.open) d.showModal();
 }
-const shots = x => x.photos.length ? `<div class="shots">${x.photos.map(p => `<figure><img src="${img(p.file)}" alt=""><button data-del="${p.id}">Löschen</button></figure>`).join('')}</div>` : '';
+const shots = x => x.photos.length ? `<div class="shots">${x.photos.slice(0, 30).map(p => `<figure><img src="${img(p.thumb || p.file)}" alt=""><button data-del="${p.id}">Löschen</button></figure>`).join('')}</div>` : '';
 const say = (d, t) => { const s = d.querySelector('[role=status]'); if (s) s.textContent = t; };
 async function post(d, body, then) {
   say(d, 'Wird gespeichert …');
@@ -243,29 +373,32 @@ function wire(d, id, again) {
   });
   d.querySelector('input[type=file]').onchange = async e => {
     const files = [...e.target.files]; let n = 0;
-    try { for (const f of files) { say(d, `Foto ${++n} von ${files.length} wird hochgeladen …`); await api('photo?id=' + encodeURIComponent(id), {method: 'POST', body: await shrink(f)}); } await reload(); again(); }
+    try { for (const f of files) { say(d, `Foto ${++n} von ${files.length} wird hochgeladen …`); const x = await photoInfo(f), [pl] = await api('plan', {method: 'POST', body: JSON.stringify({items: [{...x, src: null}], who})}); await upload(f, {id, src: x.src, ts: pl.ts, lon: pl.lon, lat: pl.lat}); } await reload(); again(); }
     catch { say(d, `Foto ${n} ließ sich nicht hochladen. JPEG, PNG und WebP funktionieren überall.`); }
   };
 }
-async function shrink(file) {   // verkleinert und entfernt dabei Aufnahmedaten
-  const b = await createImageBitmap(file, {imageOrientation: 'from-image'}), k = Math.min(1, 2000 / Math.max(b.width, b.height));
-  const c = Object.assign(document.createElement('canvas'), {width: Math.round(b.width * k), height: Math.round(b.height * k)});
-  c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
-  return new Promise((ok, no) => c.toBlob(x => x ? ok(x) : no(), 'image/jpeg', .86));
-}
-
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-who],[data-place],[data-filter],[data-year],[data-edit],[data-fly]'); if (!b || b.closest('dialog')) return;
+  const b = e.target.closest('[data-who],[data-place],[data-filter],[data-year],[data-edit],[data-fly],[data-photo],[data-part],[data-child],[data-kid],[data-ask],[data-first],[data-newfirst]'); if (!b) return;
   const x = b.dataset;
-  if (x.who) { who = x.who; mem.set('who', who); load(true); }
+  if (x.kid) { const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); b.classList.remove('open'); send({id: x.ref, kid: x.kid, present: on}); return; }
+  if (b.closest('dialog')) return;
+  if (x.photo) openPhoto(+x.photo);
+  else if (x.part) { part = x.part; render(false); }
+  else if (x.child !== undefined) { child = x.child; render(false); }
+  else if (x.newfirst !== undefined) newFirst();
+  else if (x.first) { b.disabled = true; send({id: 'first', key: x.first, status: x.status}); }
+  else if (x.ask) { const w = JSON.parse(x.with); b.disabled = true; send(...S.kids.map(k => ({id: x.ask, kid: k, present: w.includes(k)}))); }
+  else if (x.who) { who = x.who; mem.set('who', who); load(true); }
   else if (x.place) openPlace(x.place);
   else if (x.filter) { filter = x.filter; render(false); }
   else if (x.year) { year = +x.year; load(true); }
   else if (x.edit) editTrip(x.edit);
   else if (x.fly) { M.fly(...x.fly.split(',').map(Number), 10); scrollTo({top: 0, behavior: 'smooth'}); }
 });
-document.addEventListener('change', async e => { const m = e.target.dataset.mode; if (m) { await api('edit', {method: 'POST', body: JSON.stringify({id: m, mode: e.target.value})}); reload(); } });
+async function send(...list) { try { for (const b of list) await api('edit', {method: 'POST', body: JSON.stringify(b)}); } catch { alert('Nicht gespeichert. Prüft die Verbindung.'); } await load('keep'); if (!$('#sheet').open) render(false); }
+document.addEventListener('change', async e => { if (e.target.dataset.pick !== undefined) { const f = [...e.target.files]; e.target.value = ''; if (f.length) importPhotos(f); return; } const m = e.target.dataset.mode; if (m) { await api('edit', {method: 'POST', body: JSON.stringify({id: m, mode: e.target.value})}); reload(); } });
 $('#t-heat').onclick = e => e.target.setAttribute('aria-pressed', M.toggle('heat'));
+$('#t-foto').onclick = e => e.target.setAttribute('aria-pressed', M.toggle('fotos'));
 $('#t-3d').onclick = e => e.target.setAttribute('aria-pressed', M.toggle('three'));
 $('#t-look').onclick = () => { lookMode = {auto: 'hell', hell: 'dunkel', dunkel: 'auto'}[lookMode]; mem.set('look', lookMode); paintLook(); };
 $('#t-fit').onclick = () => { const c = tracks?.features.flatMap(f => f.geometry.coordinates); c?.length ? M.fit(c) : overview(); };

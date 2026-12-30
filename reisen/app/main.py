@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import time
+from datetime import date, datetime
 from pathlib import Path
 
 from aiohttp import ClientSession, web
@@ -17,7 +18,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 STATIC = Path(__file__).parents[1] / "static"
 IMG = DATA / "bilder"
-OWNER = re.compile(r"^(place|town|trip):\d+$")
+OWNER = re.compile(r"^((place|town|trip):\d+|frei)$")
+VISIT = re.compile(r"^(visit:\d+:\d+|trip:\d+)$")
 MODES = {"fuss", "rad", "auto", "bahn", "schiff", "flug"}
 KINDS = {"ort", "sehenswert", "alltag"}
 R = web.RouteTableDef()
@@ -89,6 +91,29 @@ async def edit(req):
     if ident.startswith("person.") and "|" in ident and d.get("mode") in MODES:
         who, start = ident.rsplit("|", 1)
         e.db.run("UPDATE moves SET mode_user=? WHERE person=? AND start=?", d["mode"], who, float(start))
+    elif "kid" in d:
+        if not VISIT.match(ident) or d["kid"] not in [k["name"] for k in e.kids()] or d.get("present") not in (True, False, None):
+            raise web.HTTPBadRequest()
+        e.set_kid(ident, d["kid"], d.get("present"))
+    elif ident == "first":
+        if "add" in d:
+            a = d["add"]
+            try:
+                ts = datetime.combine(date.fromisoformat(a["day"]), datetime.min.time().replace(hour=12), e.tz).timestamp()
+                child, title = a["child"], str(a["title"]).strip()[:120]
+            except (KeyError, TypeError, ValueError):
+                raise web.HTTPBadRequest()
+            if child not in [k["name"] for k in e.kids()] or not title:
+                raise web.HTTPBadRequest()
+            e.db.run("INSERT INTO firsts VALUES(?,?,?,?,?,'ja')", "eigen|" + secrets.token_hex(8), child, title, ts, a.get("owner") if OWNER.match(str(a.get("owner"))) else None)
+        elif d.get("status") not in ("ja", "nein") or not e.confirm_first(str(d.get("key")), d["status"]):
+            raise web.HTTPNotFound()
+    elif re.fullmatch(r"photo:\d+", ident):
+        k = int(ident[6:])
+        if d.get("owner") and OWNER.match(d["owner"]):
+            e.db.run("UPDATE photos SET owner=? WHERE id=?", d["owner"], k)
+        if "star" in d:
+            e.db.run("UPDATE photos SET star=? WHERE id=?", int(time.time()) if d["star"] else 0, k)
     elif not OWNER.match(ident):
         raise web.HTTPBadRequest()
     elif ident.startswith("trip:"):
@@ -111,31 +136,62 @@ async def edit(req):
     return web.json_response({"ok": True})
 
 
-@R.post("/api/photo")
-async def photo(req):
-    e, owner = req.app["engine"], req.query.get("id", "")
-    if not OWNER.match(owner):
+@R.post("/api/plan")
+async def plan(req):
+    """Vor dem Hochladen: Welche Fotos gehören wohin?"""
+    d = await req.json()
+    if not isinstance(d.get("items"), list):
         raise web.HTTPBadRequest()
+    return reply(req.app["engine"].plan(d["items"], d.get("who")))
+
+
+async def jpeg(req, prefix):
     body = await req.read()
     if not (body[:3] == b"\xff\xd8\xff" and len(body) > 200):
         raise web.HTTPUnsupportedMediaType()
-    name = f"p{secrets.token_hex(10)}.jpg"
+    name = f"{prefix}{secrets.token_hex(10)}.jpg"
     (IMG / name).write_bytes(body)
+    return name
+
+
+@R.post("/api/photo")
+async def photo(req):
+    e, q = req.app["engine"], req.query
+    owner = q.get("id", "")
+    if not OWNER.match(owner):
+        raise web.HTTPBadRequest()
+    try:
+        ts, lon, lat = (float(q[k]) if q.get(k) else None for k in ("ts", "lon", "lat"))
+    except ValueError:
+        raise web.HTTPBadRequest()
+    name = await jpeg(req, "p")
     if owner.startswith("trip:"):
         e.db.run("INSERT OR IGNORE INTO trips(start) VALUES(?)", int(owner[5:]))
-    e.db.run("INSERT INTO photos(owner,file,created) VALUES(?,?,?)", owner, name, time.time())
+    k = e.db.run("INSERT INTO photos(owner,file,created,ts,lon,lat,src) VALUES(?,?,?,?,?,?,?)", owner, name, time.time(), ts, lon, lat, (q.get("src") or "")[:200] or None).lastrowid
     e.rev += 1
-    return web.json_response({"ok": True, "file": name})
+    return web.json_response({"ok": True, "id": k, "file": name})
+
+
+@R.post(r"/api/photo/{id:\d+}/klein")
+async def photo_small(req):
+    e, k = req.app["engine"], int(req.match_info["id"])
+    if not e.db.one("SELECT 1 x FROM photos WHERE id=? AND thumb IS NULL", k):
+        raise web.HTTPNotFound()
+    e.db.run("UPDATE photos SET thumb=? WHERE id=?", await jpeg(req, "k"), k)
+    e.rev += 1
+    return web.json_response({"ok": True})
 
 
 @R.delete(r"/api/photo/{id:\d+}")
 async def photo_delete(req):
     e, k = req.app["engine"], int(req.match_info["id"])
-    r = e.db.one("SELECT file FROM photos WHERE id=?", k)
+    r = e.db.one("SELECT file, thumb FROM photos WHERE id=?", k)
     if not r:
         raise web.HTTPNotFound()
     e.db.run("DELETE FROM photos WHERE id=?", k)
-    (IMG / r["file"]).unlink(missing_ok=True)
+    for f in (r["file"], r["thumb"]):
+        if f:
+            (IMG / f).unlink(missing_ok=True)
     e.rev += 1
     return web.json_response({"ok": True})
 
