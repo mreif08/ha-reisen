@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS firsts(key TEXT PRIMARY KEY, child TEXT, title TEXT, 
 """
 
 COLUMNS = {"photos": {"ts": "REAL", "lon": "REAL", "lat": "REAL", "thumb": "TEXT", "src": "TEXT", "star": "INT DEFAULT 0"},
-           "towns": {"county": "TEXT"}}
+           "towns": {"county": "TEXT"},
+           "films": {"key": "TEXT", "sig": "TEXT", "label": "TEXT", "poster": "TEXT", "hidden": "INT DEFAULT 0", "start": "REAL", "secs": "REAL"}}
 
 
 class Store:

@@ -23,9 +23,11 @@ Als Quelle dienen Personen mit Standort, zum Beispiel aus der Companion-App. Hom
 
 Unter **Fotos** beliebig viele Bilder auswählen. Aufnahmezeit und Standortverlauf ergeben den Ort; Bilder von zu Hause, doppelte und solche ohne Datum bleiben draußen. Sie werden im Browser verkleinert (rund 0,5 MB je Foto) und ohne Aufnahmedaten gespeichert.
 
-## Jahresfilm
+## Filme
 
-Im **Rückblick** entsteht aus Wegen, Reisen, Fotos, ersten Malen und Abzeichen ein Film, hochkant oder quer, auf Wunsch mit eigener Musik. „Als Video speichern“ nimmt ihn in Echtzeit auf und legt ihn in der App ab (rund 25 bis 60 MB je Minute). Gezeichnet wird im Browser, nichts davon geht an einen Videodienst.
+Im **Rückblick** entsteht aus Wegen, Reisen, Fotos, ersten Malen und Abzeichen ein Film, hochkant oder quer, auf Wunsch mit eigener Musik. „Als Video speichern“ nimmt ihn in Echtzeit auf und legt ihn in der App ab.
+
+Nach jeder Reise (am Tag nach der Rückkehr), jedem Monat und jedem Jahr erzeugt die App von selbst ein H.264-Video. Kommen Fotos dazu, wird es nach einer halben Stunde Ruhe erneuert. Dafür läuft in der App ein unsichtbarer Browser mit niedriger Priorität; nichts geht an einen Videodienst. `filme_automatisch: false` schaltet das ab, `film_format` wählt hochkant oder quer.
 
 ## Kinder
 

@@ -12,6 +12,7 @@ from . import extras, geo
 LOG = logging.getLogger("reisen")
 PREVIEW_DAYS = 10
 PLACE_MIN = 20 * 60
+MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
 
 
 class Engine:
@@ -20,7 +21,7 @@ class Engine:
         self.head = {"Authorization": f"Bearer {token}"}
         self.tz = ZoneInfo("Europe/Berlin")
         self.home, self.zones, self.people, self.dark = None, [], [], False
-        self.error, self.rev = None, 0
+        self.error, self.rev, self.studio = None, 0, None
         self.first = date.fromisoformat(options.get("start") or "2027-01-01")
 
     # ---------- Zeit ----------
@@ -84,6 +85,9 @@ class Engine:
             for t in ("stays", "moves"):
                 self.db.run(f"DELETE FROM {t}")
             self.db.put("live", self.start)
+            if self.studio:
+                for r in self.db.all("SELECT * FROM films WHERE key='vorschau'"):
+                    self.studio.remove(r, forget=True)
         floor = now - PREVIEW_DAYS * 86400 if self.preview else self.db.get("live")
         changed = set()
         for p in self.people:
@@ -276,8 +280,8 @@ class Engine:
                 merge(tvisits[p["town"]], s)
         return visits, tvisits
 
-    def build(self, year, who):
-        a, b = self.window(year)
+    def build(self, year, who, period=None):
+        a, b = (period["a"], period["b"]) if period else self.window(year)
         now = time.time()
         sel, per, moves = self.selection(who, a, b)
         photos = self.photos()
@@ -331,7 +335,8 @@ class Engine:
         fav = Counter({p["id"]: len(p["visits"]) for p in out if p["kind"] != "stadt" and not p["hidden"]}).most_common(1)
         return {
             "rev": self.rev, "year": year, "years": self.years(), "preview": self.preview, "start": self.start, "now": now, "dark": self.dark, "error": self.error,
-            "films": [{"id": f["id"], "file": f["file"], "name": f["name"], "mb": max(1, round(f["size"] / 1e6))} for f in self.db.all("SELECT * FROM films WHERE year=? ORDER BY id DESC", year)],
+            "films": [{"id": f["id"], "file": f["file"], "name": f["name"], "mb": max(1, round(f["size"] / 1e6))} for f in self.db.all("SELECT * FROM films WHERE year=? AND key IS NULL ORDER BY id DESC", year)],
+            **(self.film_state(year) if not period else self.fresh(period)),
             "kids": [k["name"] for k in self.kids()], "firsts": self.firsts(), "questions": self.questions(journeys, out) if self.kids() else [],
             "photos": sorted((f for l in photos.values() for f in l if f["ts"] and a <= f["ts"] < b), key=lambda f: -f["ts"]), **self.collection(journeys),
             "home": self.home, "people": self.people, "who": who, "places": out, "trips": journeys, "regions": regions, "countryNames": names,
@@ -403,8 +408,42 @@ class Engine:
                         "stays": [[s["start"], s["end"], f"place:{s['place']}"] for s in sorted(t["stays"], key=lambda s: s["start"]) if s["place"]]})
         return out[::-1]
 
-    def tracks(self, year, who):
-        _, _, moves = self.selection(who, *self.window(year))
+    # ---------- Zeiträume für Filme ----------
+    def periods(self, now):
+        """Alle Reisen, Monate und Jahre seit dem Start: [{key, kind, label, file, a, b, done}], neueste zuerst."""
+        if self.preview:
+            return [{"key": "vorschau", "kind": "vorschau", "label": "Vorschau", "file": "Reisen Vorschau", "a": now - PREVIEW_DAYS * 86400, "b": now, "done": True}]
+        a, moves, _, _, _, _, trips = self.everything()
+        out = [{"key": "reise:" + t["id"][5:], "kind": "reise", "label": t["title"], "file": f"Reise {t['title']} {self.day(t['start']).isoformat()}",
+                "a": t["start"], "b": t["end"], "done": not t["open"] and now - t["end"] > 20 * 3600} for t in trips]
+        days = {self.day(m["start"]) for m in moves}
+        for y, m in {(d.year, d.month) for d in days}:
+            s, e = (datetime(y + (m + k - 1) // 12, (m + k - 1) % 12 + 1, 1, tzinfo=self.tz).timestamp() for k in (0, 1))
+            out.append({"key": f"monat:{y}-{m:02d}", "kind": "monat", "label": f"{MONTHS[m - 1]} {y}", "file": f"Reisen {y}-{m:02d} {MONTHS[m - 1]}", "a": max(s, a), "b": e, "done": now > e + 3 * 3600})
+        for y in {d.year for d in days}:
+            s, e = (datetime(y + k, 1, 1, tzinfo=self.tz).timestamp() for k in (0, 1))
+            out.append({"key": f"jahr:{y}", "kind": "jahr", "label": str(y), "file": f"Reisejahr {y}", "a": max(s, a), "b": e, "done": now > e + 6 * 3600})
+        return sorted(out, key=lambda p: -p["b"])
+
+    def period(self, key):
+        def same(p):
+            return p["key"] == key or key.startswith("reise:") and p["kind"] == "reise" and abs(int(p["key"][6:]) - int(key[6:])) < 3600
+        return next((p for p in self.periods(time.time()) if same(p)), None)
+
+    def film_state(self, year):
+        rows = self.db.all("SELECT id, key, file, name, label, poster, size, secs, start, created FROM films WHERE key IS NOT NULL AND hidden=0 AND year=? ORDER BY start DESC, secs", year)
+        return {"clips": [{**r, "mb": max(1, round(r["size"] / 1e6))} for r in rows], "studio": self.studio.status() if self.studio else None,
+                "periods": [{"key": p["key"], "label": p["label"], "kind": p["kind"]} for p in self.periods(time.time()) if self.preview or self.day(p["b"] - 1).year == year]}
+
+    def fresh(self, p):
+        """Was in diesem Zeitraum neu dazukam."""
+        before, after = self.counts(p["a"]), self.counts(p["b"])
+        old = {b["key"]: b["level"] for b in extras.badges(before)}
+        return {"period": {k: p[k] for k in ("key", "kind", "label", "a", "b")},
+                "fresh": {"badges": [b for b in extras.badges(after) if b["level"] > old[b["key"]]], "states": sorted(after["_states"] - before["_states"])}}
+
+    def tracks(self, year, who, period=None):
+        _, _, moves = self.selection(who, *((period["a"], period["b"]) if period else self.window(year)))
         return {"type": "FeatureCollection", "features": [
             {"type": "Feature", "properties": {"id": f"{m['person']}|{m['start']}", "who": m["person"], "mode": m["mode"], "start": m["start"], "end": m["end"],
                                                "km": round(m["km"], 1), "shared": bool(m["shared"]), "t": [p[2] for p in m["path"]]},
@@ -581,11 +620,17 @@ class Engine:
             self._all = (key, (a, moves, towns, places, visits, tvisits, trips))
         return self._all[1]
 
-    def collection(self, _):
+    def counts(self, until=None):
+        """Zählerstände der Abzeichen, auf Wunsch zu einem früheren Zeitpunkt."""
         a, moves, towns, places, visits, tvisits, trips = self.everything()
+        if until:
+            moves = [m for m in moves if m["start"] < until]
+            visits, tvisits = ({k: v for k, v in d.items() if v[0]["start"] < until} for d in (visits, tvisits))
+            trips = [t for t in trips if t["start"] < until]
+        end = until or time.time() + 86400
         ht = towns.get(self.db.get("home_town"))
-        c = Counter(km=sum(m["km"] for m in moves), orte=len(tvisits), naechte=sum(t["nights"] for t in trips), flug=sum(m["mode"] == "flug" for m in moves),
-                    fotos=self.db.one("SELECT count(*) n FROM photos WHERE ts IS NULL OR ts>=?", a)["n"])
+        c = Counter(km=sum(m["km"] for m in moves), orte=len(tvisits), naechte=sum(self.nights(t["start"], min(t["end"], end)) for t in trips), flug=sum(m["mode"] == "flug" for m in moves),
+                    fotos=self.db.one("SELECT count(*) n FROM photos WHERE (ts IS NULL AND created<?) OR (ts>=? AND ts<?)", end, a, end)["n"])
         seen = [towns[i] for i in tvisits] + ([ht] if ht else [])
         c["laender"] = len({t["country"] for t in seen if t["country"]})
         c["bundesland"] = len({t["state"] for t in seen if t["country"] == "DE" and t["state"]})
@@ -593,9 +638,16 @@ class Engine:
             p = places[pid]
             if (p["user_kind"] or p["kind"]) == "sehenswert" and not p["hidden"]:
                 c.update(extras.tags(p["user_name"] or p["name"], p["text"]))
+        last = self.day(end).isoformat()
         for d in {(d["day"], d["lat"], d["lon"]): d for t in trips for d in t["days"]}.values():
-            c.update(extras.day_kind(d["weather"]))
-        out = extras.badges(c)
+            if d["day"] < last or not until:
+                c.update(extras.day_kind(d["weather"]))
+        c["_states"] = {t["state"] for t in seen if t["country"] == "DE" and t["state"]}
+        return c
+
+    def collection(self, _):
+        a, moves, towns, places, visits, tvisits, trips = self.everything()
+        out = extras.badges(self.counts())
         want = self.o.get("kreise") or []
         area = None
         if want:

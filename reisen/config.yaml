@@ -1,5 +1,5 @@
 name: Reisen
-version: "1.2.0"
+version: "1.3.0"
 slug: reisen
 description: Reisetagebuch mit Karte, besuchten Orten, Bildern und Rückblick
 url: https://github.com/mreif08/ha-reisen
@@ -19,6 +19,8 @@ options:
   start: "2027-01-01"
   personen: []
   reise_ab_km: 50
+  filme_automatisch: true
+  film_format: hoch
   kinder: []
   kreise: []
 schema:
@@ -26,6 +28,8 @@ schema:
   personen:
     - str
   reise_ab_km: int(5,500)
+  filme_automatisch: bool
+  film_format: list(hoch|quer)
   kinder:
     - name: str
       geburtstag: str?

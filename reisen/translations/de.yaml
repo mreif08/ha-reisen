@@ -17,3 +17,9 @@ configuration:
   kreise:
     name: Landkreise zum Sammeln
     description: Landkreise als „Dachau“, kreisfreie Städte als „Stadt München“.
+  filme_automatisch:
+    name: Filme automatisch erstellen
+    description: Nach jeder Reise, jedem Monat und jedem Jahr entsteht ein Video.
+  film_format:
+    name: Format der Filme
+    description: hoch fürs Handy, quer für den Fernseher.

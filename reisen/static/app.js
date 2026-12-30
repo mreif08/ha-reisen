@@ -86,7 +86,7 @@ const VIEW = {
       ${S.preview ? `<p class="notice">Das ist eine Vorschau mit den letzten Tagen. Zum Start wird sie geleert und alles zählt ab null.</p>` : ''}
       ${S.error ? `<p class="notice">Home Assistant antwortet gerade nicht. Gezeigt wird der letzte Stand.</p>` : ''}
       ${S.questions.map(question).join('')}
-      ${!S.preview && s.km && new Date(S.now * 1000).getMonth() === 11 && new Date(S.now * 1000).getDate() > 26 ? filmCard() : ''}
+      ${S.clips.filter(f => S.now - f.created < 5 * 86400).slice(0, 1).map(f => `<section><div class="head"><h2>Neuer Film</h2><a class="link" href="#rueckblick">Alle Filme</a></div><div class="clips solo">${clipCard(f)}</div></section>`).join('')}
       ${t.length ? `<section><div class="head"><h2>${t[0].open ? 'Gerade unterwegs' : 'Letzte Reise'}</h2>${t.length > 1 ? '<a class="link" href="#reisen">Alle Reisen</a>' : ''}</div>${tripCard(t[0])}</section>` : ''}
       ${strip.length ? `<section><div class="head"><h2>Zuletzt besucht</h2><a class="link" href="#orte">Alle Orte</a></div><div class="strip">${strip.map(placeCard).join('')}</div></section>` : ''}`;
   },
@@ -140,16 +140,28 @@ const VIEW = {
   },
 };
 
-function compare() {
-  const s = S.stats, rad = x => x * Math.PI / 180, dist = (a, b) => 12742 * Math.asin(Math.sqrt(Math.sin(rad(b[1] - a[1]) / 2) ** 2 + Math.cos(rad(a[1])) * Math.cos(rad(b[1])) * Math.sin(rad(b[0] - a[0]) / 2) ** 2));
-  const goals = [['Berlin', 13.4, 52.52], ['Wien', 16.37, 48.21], ['Paris', 2.35, 48.86], ['Rom', 12.5, 41.9], ['Barcelona', 2.17, 41.39], ['Athen', 23.73, 37.98], ['Lissabon', -9.14, 38.72], ['Reykjavík', -21.94, 64.15], ['Teneriffa', -16.5, 28.3], ['New York', -74, 40.71], ['Kapstadt', 18.42, -33.92], ['Tokio', 139.7, 35.68], ['Sydney', 151.2, -33.87]].map(g => [g[0], dist(S.home, [g[1], g[2]])]).sort((a, b) => a[1] - b[1]);
-  const g = goals.filter(x => x[1] <= s.km).pop();
-  return s.km > 40075 ? `${(s.km / 40075).toLocaleString('de-DE', {maximumFractionDigits: 1})}-mal um die Erde` : g ? `So weit wie die Luftlinie von zu Hause nach ${g[0]}` : 'Der Anfang ist gemacht';
-}
+const compare = () => Film.compare(S);
 
 // Jahresfilm
-const filmCard = () => `<section class="filmcard"><h2>Euer Jahresfilm ${S.preview ? '(Vorschau)' : S.year}</h2><p>Alle Wege, Reisen, Fotos, ersten Male und Abzeichen als Film.</p><div class="row"><button class="btn main" data-film>Film ansehen</button></div>
+const mmss = n => `${Math.floor(n / 60)}:${String(Math.round(n % 60)).padStart(2, '0')}`;
+const clipCard = f => `<button class="clip" data-clip="${f.id}"><img src="filme/${f.poster}" alt="Film ${esc(f.label)} ansehen" loading="lazy"><span class="small">${esc(f.label)}, ${mmss(f.secs)} min</span></button>`;
+const jobLine = () => { const j = S.studio?.job; return j ? `<div class="job"><p>Film „${esc(j.label)}“ entsteht${j.pct ? `, ${j.pct} %` : ' …'}</p><progress max="100" value="${j.pct}"></progress></div>` : S.studio?.waiting ? '<p>Ein Film wartet auf seine Erstellung.</p>' : ''; };
+const filmCard = () => `<section class="filmcard"><h2>Eure Filme</h2><p>${S.studio?.auto && S.studio.can ? 'Nach jeder Reise, jedem Monat und jedem Jahr entsteht von selbst ein Video. Kommen Fotos dazu, wird es erneuert.' : 'Alle Wege, Reisen, Fotos, ersten Male und Abzeichen als Film.'}</p>
+  ${jobLine()}${S.clips.length ? `<div class="clips">${S.clips.map(clipCard).join('')}</div>` : ''}
+  ${S.studio?.can && S.periods.length ? `<label>Film jetzt erstellen<select data-period>${S.periods.map(p => `<option value="${p.key}">${p.kind === 'reise' ? 'Reise ' : ''}${esc(p.label)}</option>`).join('')}</select></label><div class="row"><button class="btn main" data-make>Erstellen</button><button class="btn" data-film>Jahresfilm direkt ansehen</button></div>` : '<div class="row"><button class="btn main" data-film>Jahresfilm ansehen</button></div>'}
+  ${S.studio?.can ? `<div class="row"><label class="btn file">${S.studio.music ? 'Andere Musik' : 'Musik für alle Filme wählen'}<input type="file" accept="audio/*" data-music hidden></label>${S.studio.music ? '<button class="link" data-nomusic>Musik entfernen</button>' : ''}</div>` : ''}
   ${S.films.map(f => `<div class="saved"><video controls preload="metadata" playsinline src="filme/${f.file}"></video><div class="row"><a class="btn file" href="filme/${f.file}?laden=1" download="${esc(f.name)}">Herunterladen</a><button class="link" data-filmdel="${f.id}">Löschen</button><span class="small soft">${esc(f.name)}, ${nf(f.mb)} MB</span></div></div>`).join('')}</section>`;
+function openClip(id) {
+  const f = S.clips.find(x => x.id === id), d = $('#sheet'); if (!f) return; d.className = 'light';
+  d.innerHTML = `<button class="x" aria-label="Schließen">×</button><video class="full" controls autoplay playsinline poster="filme/${f.poster}" src="filme/${f.file}"></video><div class="body"><p><span class="sign stadt">${esc(f.label)}</span></p>
+    <div class="row"><a class="btn main file" style="text-decoration:none" href="filme/${f.file}?laden=1" download="${esc(f.name)}">Herunterladen</a><button class="btn" data-again>Neu erstellen</button><button class="link" data-delclip>Löschen</button></div><p class="small soft">${mmss(f.secs)} min, ${nf(f.mb)} MB, erstellt am ${D(f.created, {day: 'numeric', month: 'long'})}</p><p class="small" role="status"></p></div>`;
+  d.querySelector('.x').onclick = () => d.close(); d.addEventListener('close', () => d.querySelector('video')?.pause(), {once: true});
+  d.querySelector('[data-again]').onclick = () => makeFilm(f.key).then(() => d.close());
+  d.querySelector('[data-delclip]').onclick = async e => { if (e.target.textContent === 'Löschen') { e.target.textContent = 'Wirklich löschen?'; return; } try { await api('film/' + id, {method: 'DELETE'}); await reload(); d.close(); } catch { say(d, 'Der Film ließ sich nicht löschen.'); } };
+  d.showModal();
+}
+async function makeFilm(key) { try { await api('studio', {method: 'POST', body: JSON.stringify({key})}); await reload(); } catch { alert('Der Film ließ sich nicht starten. Prüft die Verbindung.'); } }
+const tripClip = id => S.clips.find(f => f.key.startsWith('reise:') && Math.abs(f.key.slice(6) - id.slice(5)) < 3600);
 function filmMenu() {
   const d = $('#sheet'), wide = innerWidth > innerHeight; d.className = '';
   d.innerHTML = `<button class="x" aria-label="Schließen">×</button><div class="body" style="padding-top:28px"><h2>Jahresfilm</h2>
@@ -210,6 +222,7 @@ function tripView(id) {
   return `<section>${pic(t, `<span class="sign stadt big">${esc(t.title)}</span>`, 'hero')}${credit(t)}</section>
     <section class="lead"><p>${span(t)}, ${nf(t.km)} km${t.nights ? ', ' + plural(t.nights, 'Nacht', 'Nächte') : ''}. Weitester Punkt: ${nf(t.far)} km von zu Hause.</p>${t.note ? `<p>${esc(t.note)}</p>` : ''}
     ${kidRow(t.id, t.kids)}
+    ${tripClip(t.id) ? `<div class="clips solo">${clipCard(tripClip(t.id))}</div>` : S.studio?.job?.key.startsWith('reise:') ? jobLine() : S.studio?.can && !S.preview ? `<div><button class="btn" data-make="reise:${t.id.slice(5)}">Film zur Reise erstellen</button></div>` : ''}
     <div class="row">${pickButton()}<button class="btn" data-edit="${t.id}">Reise bearbeiten</button></div></section>
     ${t.photos.some(p => !p.ts) ? wall(t.photos.filter(p => !p.ts)) : ''}
     ${Object.entries(days).sort().map(([d, l]) => `<section class="day"><div class="dayhead"><h3>${D(noon(d), {weekday: 'long', day: 'numeric', month: 'long'})}</h3>${weather(wx[d])}</div>${wall(t.photos.filter(p => p.ts && iso(p.ts) === d).sort((a, b) => a.ts - b.ts))}${l.map(e => e.p
@@ -433,11 +446,14 @@ function wire(d, id, again) {
   };
 }
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-who],[data-place],[data-filter],[data-year],[data-edit],[data-fly],[data-photo],[data-part],[data-child],[data-kid],[data-ask],[data-first],[data-newfirst],[data-film],[data-filmdel]'); if (!b) return;
+  const b = e.target.closest('[data-who],[data-place],[data-filter],[data-year],[data-edit],[data-fly],[data-photo],[data-part],[data-child],[data-kid],[data-ask],[data-first],[data-newfirst],[data-film],[data-filmdel],[data-clip],[data-make],[data-nomusic]'); if (!b) return;
   const x = b.dataset;
   if (x.kid) { const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); b.classList.remove('open'); send({id: x.ref, kid: x.kid, present: on}); return; }
   if (b.closest('dialog')) return;
-  if (x.film !== undefined) filmMenu();
+  if (x.clip) openClip(+x.clip);
+  else if (x.make !== undefined) { b.disabled = true; makeFilm(x.make || $('[data-period]').value); }
+  else if (x.nomusic !== undefined) api('musik', {method: 'POST', body: ''}).then(reload);
+  else if (x.film !== undefined) filmMenu();
   else if (x.filmdel) { if (b.textContent === 'Löschen') { b.textContent = 'Wirklich löschen?'; return; } api('film/' + x.filmdel, {method: 'DELETE'}).then(reload).catch(() => { b.textContent = 'Löschen'; }); }
   else if (x.photo) openPhoto(+x.photo);
   else if (x.part) { part = x.part; render(false); }
@@ -453,7 +469,7 @@ document.addEventListener('click', e => {
   else if (x.fly) { M.fly(...x.fly.split(',').map(Number), 10); scrollTo({top: 0, behavior: 'smooth'}); }
 });
 async function send(...list) { try { for (const b of list) await api('edit', {method: 'POST', body: JSON.stringify(b)}); } catch { alert('Nicht gespeichert. Prüft die Verbindung.'); } await load('keep'); if (!$('#sheet').open) render(false); }
-document.addEventListener('change', async e => { if (e.target.dataset.pick !== undefined) { const f = [...e.target.files]; e.target.value = ''; if (f.length) importPhotos(f); return; } const m = e.target.dataset.mode; if (m) { await api('edit', {method: 'POST', body: JSON.stringify({id: m, mode: e.target.value})}); reload(); } });
+document.addEventListener('change', async e => { if (e.target.dataset.pick !== undefined) { const f = [...e.target.files]; e.target.value = ''; if (f.length) importPhotos(f); return; } if (e.target.dataset.music !== undefined) { const f = e.target.files[0]; if (!f) return; if (f.size > 24e6) { alert('Die Datei ist zu groß. Bis 24 MB sind möglich.'); return; } try { await api('musik', {method: 'POST', body: f}); await reload(); } catch { alert('Diese Datei wird nicht erkannt. MP3, M4A, OGG, FLAC und WAV gehen.'); } return; } const m = e.target.dataset.mode; if (m) { await api('edit', {method: 'POST', body: JSON.stringify({id: m, mode: e.target.value})}); reload(); } });
 $('#t-heat').onclick = e => e.target.setAttribute('aria-pressed', M.toggle('heat'));
 $('#t-foto').onclick = e => e.target.setAttribute('aria-pressed', M.toggle('fotos'));
 $('#t-3d').onclick = e => e.target.setAttribute('aria-pressed', M.toggle('three'));
@@ -462,4 +478,5 @@ $('#t-fit').onclick = () => { const c = tracks?.features.flatMap(f => f.geometry
 addEventListener('hashchange', () => { if (!S) return; render(); (matchMedia('(min-width:900px)').matches ? $('#panel') : window).scrollTo({top: 0}); });
 addEventListener('visibilitychange', () => { if (!document.hidden && S) load(); });
 setInterval(() => { if (!document.hidden && S) load().catch(() => {}); }, 60000);
+setInterval(() => { if (!document.hidden && S?.studio && (S.studio.job || S.studio.waiting) && ['rueckblick', 'start'].includes(route()) && !$('#sheet').open) load('keep').catch(() => {}); }, 8000);
 load().catch(e => { console.error(e); $('#view').innerHTML = '<p class="empty">Die App antwortet nicht. Ladet die Seite neu.</p>'; });

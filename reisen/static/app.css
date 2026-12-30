@@ -184,3 +184,10 @@ input[type=date]{min-height:46px;padding:8px 12px;border:1.5px solid var(--line)
 .cinema .btn{border-color:#fff;color:#fff}.cinema .btn.main{background:#fff;color:#000}.cinema input{width:100%;accent-color:#ffd800}
 @media(prefers-reduced-motion:reduce){.cinema .bar{transition:none}}
 input[type=file]:not([hidden]){font-weight:400;font-size:15px;max-width:100%}
+
+.clips{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:16px 12px}
+.clips.solo{grid-template-columns:minmax(0,190px)}
+.clip{position:relative;border:0;padding:0;background:none;color:inherit;text-align:left;display:grid;gap:7px;justify-items:start;align-content:start}
+.clip img{width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:4px;background:#152348;display:block}
+.clip::after{content:"";position:absolute;left:50%;top:0;width:56px;height:56px;margin:138% 0 0 -24px;border-radius:50%;background:#000a;clip-path:polygon(30% 18%,30% 82%,84% 50%);background-color:#fff}
+.job{display:grid;gap:6px}.filmcard select{min-height:46px;padding:8px 12px;border:1.5px solid;border-radius:6px;font-weight:400;width:100%;background:#152348;color:#edf2ff;border-color:#4a5f99}.dark .filmcard select{background:#0b1530}

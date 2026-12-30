@@ -4,6 +4,7 @@ import {DARK, mapStyle} from './style.js';
 import {nail, LEVEL} from './art.js';
 
 const BG = '#0b1530', INK = '#edf2ff', SOFT = '#a9b8dc', GOLD = '#ffd800', CON = '"Barlow Condensed","DIN Condensed",sans-serif', TXT = 'Barlow,sans-serif', FADE = .55;
+const noon = d => new Date(d + 'T12:00').getTime() / 1000;
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), ease = x => 1 - (1 - clamp(x)) ** 3, io = x => { x = clamp(x); return x * x * (3 - 2 * x); };
 const pop = x => { x = clamp(x); return x === 0 ? 0 : 1 + 1.9 * (x - 1) ** 3 + .9 * (x - 1) ** 2; };
 const nf = n => Math.round(n).toLocaleString('de-DE');
@@ -12,6 +13,7 @@ const many = (n, a, b) => `${nf(n)} ${n === 1 ? a : b}`;
 
 function text(c, s, x, y, size, {color = INK, font = CON, weight = 600, align = 'left', max = 1e4, lines = 3, lh = 1.12, alpha = 1} = {}) {
   c.save(); c.globalAlpha *= clamp(alpha); c.font = `${weight} ${size}px ${font}`; c.fillStyle = color; c.textAlign = align; c.textBaseline = 'alphabetic';
+  const widest = Math.max(...String(s).split(/\s+/).map(w => c.measureText(w).width)); if (widest > max) { size *= max / widest; c.font = `${weight} ${size}px ${font}`; }
   const out = []; let l = '';
   for (const w of String(s).split(/\s+/)) { const t = l ? l + ' ' + w : w; if (l && c.measureText(t).width > max) { out.push(l); l = w; } else l = t; }
   out.push(l); if (out.length > lines) { out.length = lines; out[lines - 1] += ' …'; }
@@ -75,7 +77,7 @@ class Atlas {
       this.map.fitBounds([[b[0], b[1]], [b[2], b[3]]], {padding: pad, maxZoom, duration: 0});
       await new Promise(ok => { const t = setTimeout(ok, 9000), done = () => { clearTimeout(t); ok(); }; this.map.once('idle', done); this.map.triggerRepaint(); });
       const blob = await new Promise(ok => this.map.getCanvas().toBlob(ok, 'image/jpeg', .9));
-      const im = blob && await createImageBitmap(blob);
+      const im = blob && await createImageBitmap(blob); this.good ||= this.map.areTilesLoaded() && this.map.isSourceLoaded('omt') && this.map.queryRenderedFeatures().length > 0;
       return {im: blob, size: im && (im.close(), true), to: coords.map(q => { const p = this.map.project([q[0], q[1]]); return [p.x * 2, p.y * 2]; })};
     }
     const k = Math.cos((b[1] + b[3]) / 2 * Math.PI / 180), w = this.W - 2 * (pad.left + pad.right), h = this.H - 2 * (pad.top + pad.bottom), s = Math.min(w / Math.max((b[2] - b[0]) * k, .01), h / Math.max(b[3] - b[1], .01));
@@ -101,8 +103,16 @@ function lines(c, paths, f, color, width, head) {
   c.restore();
 }
 
+export function compare(S) {
+  const s = S.stats, rad = x => x * Math.PI / 180, dist = (a, b) => 12742 * Math.asin(Math.sqrt(Math.sin(rad(b[1] - a[1]) / 2) ** 2 + Math.cos(rad(a[1])) * Math.cos(rad(b[1])) * Math.sin(rad(b[0] - a[0]) / 2) ** 2));
+  const goals = [['Berlin', 13.4, 52.52], ['Wien', 16.37, 48.21], ['Paris', 2.35, 48.86], ['Rom', 12.5, 41.9], ['Barcelona', 2.17, 41.39], ['Athen', 23.73, 37.98], ['Lissabon', -9.14, 38.72], ['Reykjavík', -21.94, 64.15], ['Teneriffa', -16.5, 28.3], ['New York', -74, 40.71], ['Kapstadt', 18.42, -33.92], ['Tokio', 139.7, 35.68], ['Sydney', 151.2, -33.87]].map(g => [g[0], dist(S.home, [g[1], g[2]])]).sort((a, b) => a[1] - b[1]);
+  const g = goals.filter(x => x[1] <= s.km).pop();
+  return s.km > 40075 ? `${(s.km / 40075).toLocaleString('de-DE', {maximumFractionDigits: 1})}-mal um die Erde` : g ? `So weit wie die Luftlinie von zu Hause nach ${g[0]}` : 'Der Anfang ist gemacht';
+}
+
 export async function build({S, tracks, shapes, img, format, long, progress, compare}) {
-  const W = format === 'quer' ? 1920 : 1080, H = format === 'quer' ? 1080 : 1920, tall = H > W, M = tall ? 80 : 110, scenes = [], credits = new Set();
+  const W = format === 'quer' ? 1920 : 1080, H = format === 'quer' ? 1080 : 1920, tall = H > W, M = tall ? 80 : 110, scenes = [], credits = new Set(), kind = S.period?.kind || 'jahr', one = kind === 'reise', part = one || kind === 'monat';
+  const from = S.period?.a ?? (S.preview ? 0 : new Date(S.year, 0, 1) / 1000), to = S.period?.b ?? new Date(S.year + 1, 0, 1) / 1000;
   await Promise.all(['600 60px "Barlow Condensed"', '400 40px Barlow', '600 40px Barlow'].map(f => document.fonts.load(f)));
   const add = (dur, draw, load) => scenes.push({dur, draw, load});
   const feats = [...tracks.features].sort((a, b) => a.properties.start - b.properties.start), byId = new Map(feats.map(f => [f.properties.id, f]));
@@ -125,14 +135,17 @@ export async function build({S, tracks, shapes, img, format, long, progress, com
     // Vorspann
     const heroSrc = S.photos.find(p => p.star) || S.photos[0], heroTrip = S.trips.find(t => t.img), hero = heroSrc ? img(heroSrc.file) : heroTrip ? img(heroTrip.img) : null, h = hero && lazy(hero);
     if (!heroSrc) note(heroTrip);
+    const t0 = S.trips[0], big = one ? S.period.label : kind === 'monat' ? S.period.label.split(' ')[0] : kind === 'vorschau' ? 'Vorschau' : String(S.year), probe0 = document.createElement('canvas').getContext('2d');
+    let bs = tall ? 300 : 280; while (signSize(probe0, big, bs).w > W - 2 * M && bs > 60) bs *= .94;
+    const under = one ? (date(from) === date(to) ? date(from, {day: 'numeric', month: 'long', year: 'numeric'}) : `${date(from)} bis ${date(to, {day: 'numeric', month: 'long', year: 'numeric'})}`) : kind === 'monat' ? S.period.label.split(' ')[1] : kind === 'vorschau' ? 'So wird euer Film' : 'Unser Reisejahr';
     add(3.8, (c, t, p) => {
       back(c); if (h?.a.im) { photo(c, h.a.im, W, H, p, 1); c.fillStyle = '#060c1ea8'; c.fillRect(0, 0, W, H); }
       const y = H * .5; c.fillStyle = '#7d8886'; const drop = (1 - ease(t / .7)) * -H * .6; c.fillRect(W / 2 - 9, y + drop, 18, H);
-      sign(c, String(S.year), W / 2, y - 250 + drop, tall ? 300 : 280, {align: 'center'});
-      sign(c, 'Unser Reisejahr', W / 2, y + 262 + drop, tall ? 92 : 88, {align: 'center', kind: 'alltag', scale: pop((t - .7) / .5)});
+      sign(c, big, W / 2, y + 236 - bs * 1.62 + drop, bs, {align: 'center'});
+      sign(c, under, W / 2, y + 262 + drop, tall ? 92 : 88, {align: 'center', kind: 'alltag', scale: pop((t - .7) / .5), max: W - 2 * M});
     }, h?.load);
     // Alle Wege
-    if (total) {
+    if (total && !one) {
       const m = mapLoad(total), km = S.stats.km;
       add(long ? 7.5 : 6, (c, t, p) => {
         back(c); if (m.a.im) c.drawImage(m.a.im, 0, 0, W, H); shade(c, W, H, .32, .3); const f = io((p - .06) / .76); lines(c, total.paths, f, '#ffb13d', 5.5, f < 1);
@@ -157,14 +170,19 @@ export async function build({S, tracks, shapes, img, format, long, progress, com
         }, m.load);
       }
       tick(t.title);
-      let pics = spread(t.photos, long ? 5 : 2).map(f => ({src: img(f.file), label: placeOf(f.owner), ts: f.ts}));
-      if (!pics.length) { const seen = new Set(), fall = [...t.places.map(placeOf).filter(p => p?.img && p.kind === 'sehenswert' && !p.hidden), t].filter(x => x.img && !seen.has(x.img) && seen.add(x.img)).slice(0, long ? 3 : 1); fall.forEach(note); pics = fall.map(x => ({src: img(x.img), label: x === t ? {name: t.title, kind: 'stadt'} : x})); }
+      let pics = spread(t.photos, one ? 18 : long ? 5 : 2).map(f => ({src: img(f.file), label: placeOf(f.owner), ts: f.ts}));
+      if (!pics.length) { const seen = new Set(), fall = [...t.places.map(placeOf).filter(p => p?.img && p.kind === 'sehenswert' && !p.hidden), t].filter(x => x.img && !seen.has(x.img) && seen.add(x.img)).slice(0, one ? 5 : long ? 3 : 1); fall.forEach(note); pics = fall.map(x => ({src: img(x.img), label: x === t ? {name: t.title, kind: 'stadt'} : x})); }
       pics.forEach((f, k) => { const l = lazy(f.src); add(long ? 3 : 2.6, (c, tt, p) => {
         photo(c, l.a.im, W, H, p, k % 2 ? -1 : 1); shade(c, W, H, 0, .3);
         const named = f.label && !['ort', 'alltag'].includes(f.label.kind); if (named) sign(c, f.label.name, M, H - (tall ? 260 : 190), 66, {kind: f.label.kind, scale: pop((tt - .3) / .45), max: W - 2 * M});
-        if (f.ts) text(c, date(f.ts), M, H - (tall ? 100 : 48), 42, {font: TXT, weight: 400, alpha: (tt - .5) * 3});
+        const w = f.ts && t.days.find(d => date(noon(d.day)) === date(f.ts))?.weather; if (f.ts) text(c, `${date(f.ts, {weekday: 'long', day: 'numeric', month: 'long'})}${w?.max != null ? `, ${Math.round(w.max)} Grad`.replace('-', '−') : ''}`, M, H - (tall ? 100 : 48), 42, {font: TXT, weight: 400, alpha: (tt - .5) * 3});
       }, l.load); });
     }
+    // Ausflüge ohne Reise
+    const inTrip = new Set(S.trips.flatMap(t => t.photos.map(p => p.id)));
+    if (!one) spread(S.photos.filter(p => !inTrip.has(p.id)).sort((a, b) => a.ts - b.ts), kind === 'monat' ? 10 : long ? 8 : 3).forEach((f, k) => { const l = lazy(img(f.file)), p0 = placeOf(f.owner); add(long ? 3 : 2.6, (c, tt, p) => {
+      photo(c, l.a.im, W, H, p, k % 2 ? -1 : 1); shade(c, W, H, 0, .3); if (p0 && p0.kind !== 'ort') sign(c, p0.name, M, H - (tall ? 260 : 190), 66, {kind: p0.kind, scale: pop((tt - .3) / .45), max: W - 2 * M});
+      text(c, date(f.ts, {weekday: 'long', day: 'numeric', month: 'long'}), M, H - (tall ? 100 : 48), 42, {font: TXT, weight: 400, alpha: (tt - .5) * 3}); }, l.load); });
     // Schilderwald
     const seen = new Set(), names = S.places.filter(p => !p.hidden && ['stadt', 'sehenswert'].includes(p.kind) && !seen.has(p.name) && seen.add(p.name)).sort((a, b) => a.visits[0].start - b.visits[0].start);
     if (names.length > 1) {
@@ -177,29 +195,29 @@ export async function build({S, tracks, shapes, img, format, long, progress, com
       });
     }
     // Rubbelkarte
-    const [st] = shapes, got = S.regions.states, vb = st.viewBox.split(' ').map(Number);
+    const [st] = shapes, got = part ? S.fresh.states : S.regions.states, vb = st.viewBox.split(' ').map(Number);
     if (got.length) {
-      const ps = st.items.map(i => ({on: got.indexOf(i.id), name: i.name, p: new Path2D(i.d)})), k = Math.min((tall ? W - 160 : 760) / vb[2], (tall ? 1180 : H - 160) / vb[3]), ox = tall ? (W - vb[2] * k) / 2 : W - vb[2] * k - 160, oy = tall ? 520 : (H - vb[3] * k) / 2;
+      const ps = st.items.map(i => ({on: got.indexOf(i.id), id: i.id, name: i.name, p: new Path2D(i.d)})), k = Math.min((tall ? W - 160 : 760) / vb[2], (tall ? 1180 : H - 160) / vb[3]), ox = tall ? (W - vb[2] * k) / 2 : W - vb[2] * k - 160, oy = tall ? 520 : (H - vb[3] * k) / 2;
       add(3.6 + got.length * .16, (c, t) => {
-        back(c); const x = tall ? W / 2 : M, al = tall ? 'center' : 'left'; text(c, many(got.length, 'Bundesland', 'Bundesländer'), x, tall ? 250 : 480, tall ? 130 : 118, {align: al, max: tall ? W : 860, alpha: t * 3});
-        text(c, S.regions.countries.length > 1 ? `und ${many(S.regions.countries.length, 'Land', 'Länder')}` : 'freigerubbelt', x, tall ? 340 : 560, 60, {font: TXT, weight: 400, color: SOFT, align: al, alpha: (t - .4) * 3});
-        c.save(); c.translate(ox, oy); c.scale(k, k); c.lineWidth = 1.4; for (const s of ps) { const a = s.on < 0 ? 0 : clamp((t - .5 - s.on * .18) * 3); c.fillStyle = '#1b2b57'; c.fill(s.p); if (a) { c.globalAlpha = a; c.fillStyle = GOLD; c.fill(s.p); c.globalAlpha = 1; } c.strokeStyle = BG; c.stroke(s.p); } c.restore();
+        back(c); const x = tall ? W / 2 : M, al = tall ? 'center' : 'left'; text(c, part ? many(got.length, 'neues Bundesland', 'neue Bundesländer') : many(got.length, 'Bundesland', 'Bundesländer'), x, tall ? 250 : 480, tall ? 130 : 118, {align: al, max: tall ? W : 860, alpha: t * 3});
+        text(c, part ? got.map(i => st.items.find(s => s.id === i)?.name).join(', ') : S.regions.countries.length > 1 ? `und ${many(S.regions.countries.length, 'Land', 'Länder')}` : 'freigerubbelt', x, tall ? 340 : 560, 60, {font: TXT, weight: 400, color: SOFT, align: al, alpha: (t - .4) * 3});
+        c.save(); c.translate(ox, oy); c.scale(k, k); c.lineWidth = 1.4; for (const s of ps) { const a = s.on < 0 ? 0 : clamp((t - .5 - s.on * .18) * 3); c.fillStyle = part && s.on < 0 && S.regions.states.includes(s.id) ? '#7a6a14' : '#1b2b57'; c.fill(s.p); if (a) { c.globalAlpha = a; c.fillStyle = GOLD; c.fill(s.p); c.globalAlpha = 1; } c.strokeStyle = BG; c.stroke(s.p); } c.restore();
       });
     }
     // Erste Male
     const firsts = new Map();   // dasselbe erste Mal zweier Kinder teilt sich ein Bild
-    for (const f of S.firsts.filter(f => f.sure && f.ts >= (S.preview ? 0 : new Date(S.year, 0, 1) / 1000) && f.ts < new Date(S.year + 1, 0, 1) / 1000).sort((a, b) => a.ts - b.ts)) { const k = f.title + date(f.ts); if (firsts.has(k)) firsts.get(k).kids.push(f); else firsts.set(k, {...f, kids: [f]}); }
+    for (const f of S.firsts.filter(f => f.sure && f.ts >= from - 43200 && f.ts < to + 43200).sort((a, b) => a.ts - b.ts)) { const k = f.title + date(f.ts); if (firsts.has(k)) firsts.get(k).kids.push(f); else firsts.set(k, {...f, kids: [f]}); }
     for (const f of [...firsts.values()].slice(0, long ? 12 : 4)) {
       const l = f.img && lazy(img(f.img)); if (f.img && !f.own) note(S.places.find(p => p.id === f.owner));
       add(3.2, (c, t, p) => { back(c); if (l?.a.im) photo(c, l.a.im, W, H, p, 1); shade(c, W, H, .2, .6); const y = H - (tall ? 520 : 290);
         text(c, f.title, M, y, tall ? 110 : 100, {max: W - 2 * M, lines: 3, alpha: (t - .2) * 3}); text(c, `${f.kids.map(k => `${k.child}${k.age ? ` mit ${k.age}` : ''}`).join(', ')}. ${date(f.ts)}`, M, H - (tall ? 170 : 60), tall ? 46 : 48, {font: TXT, weight: 400, alpha: (t - .5) * 3, max: W - 2 * M, lines: 3}); }, l?.load);
     }
     // Abzeichen am Wanderstock
-    const badges = S.badges.filter(b => b.level).slice(0, tall ? 9 : 10);
+    const badges = (part ? S.fresh.badges : S.badges).filter(b => b.level).slice(0, tall ? 9 : 10);
     if (badges.length) {
       const pics = await Promise.all(badges.map(b => svgImage(nailSvg(b)).catch(() => null))), col = tall ? 3 : 5, nr = Math.ceil(badges.length / col), bw = tall ? 230 : 210, bh = bw * 1.24, gx = (W - 2 * M) / col, gy = tall ? 430 : 400, y0 = Math.max(tall ? 440 : 270, (H - nr * gy) / 2 + 90);
       add(2.6 + badges.length * .32, (c, t) => {
-        back(c); text(c, many(badges.length, 'Abzeichen', 'Abzeichen') + ' gesammelt', W / 2, tall ? 260 : 170, tall ? 104 : 108, {align: 'center', max: W - 2 * M, alpha: t * 3});
+        back(c); text(c, part ? (badges.length > 1 ? 'Neue Abzeichen' : 'Neues Abzeichen') : `${badges.length} Abzeichen gesammelt`, W / 2, tall ? 260 : 170, tall ? 104 : 108, {align: 'center', max: W - 2 * M, alpha: t * 3});
         c.fillStyle = '#6b4a2b'; for (let r = 0; r < nr; r++) c.fillRect(0, y0 + r * gy + bh * .42, W * ease((t - .2 - r * .2) / .7), 26);
         badges.forEach((b, i) => { const r = Math.floor(i / col), n = Math.min(col, badges.length - r * col), x = W / 2 + (i % col - (n - 1) / 2) * gx, y = y0 + r * gy + bh / 2, s = pop((t - .7 - i * .3) / .35); if (s <= 0 || !pics[i]) return;
           c.save(); c.translate(x, y); c.scale(s, s); c.shadowColor = '#000a'; c.shadowBlur = 24; c.shadowOffsetY = 8; c.drawImage(pics[i], -bw / 2, -bh / 2, bw, bh); c.restore();
@@ -210,7 +228,7 @@ export async function build({S, tracks, shapes, img, format, long, progress, com
     const dw = S.trips.flatMap(t => t.days.filter(d => d.weather?.max != null).map(d => ({...d.weather, t}))), rec = [];
     if (S.stats.far) rec.push([`${nf(S.stats.far.km)} km`, `am weitesten weg${S.stats.far.name ? `: ${S.stats.far.name}` : ''}`]);
     if (S.stats.nights) rec.push([many(S.stats.nights, 'Nacht', 'Nächte'), 'in fremden Betten']);
-    if (dw.length > 1) { const a = dw.reduce((x, y) => y.max > x.max ? y : x), b = dw.reduce((x, y) => y.min < x.min ? y : x); rec.push([`${Math.round(a.max)} Grad`.replace('-', '−'), `am wärmsten Tag: ${a.t.title}`], [`${Math.round(b.min)} Grad`.replace('-', '−'), `in der kältesten Nacht: ${b.t.title}`]); }
+    if (dw.length > 1) { const a = dw.reduce((x, y) => y.max > x.max ? y : x), b = dw.reduce((x, y) => y.min < x.min ? y : x); rec.push([`${Math.round(a.max)} Grad`.replace('-', '−'), one ? 'am wärmsten Tag' : `am wärmsten Tag: ${a.t.title}`], [`${Math.round(b.min)} Grad`.replace('-', '−'), one ? 'in der kältesten Nacht' : `in der kältesten Nacht: ${b.t.title}`]); }
     if (S.stats.modes.flug) rec.push([`${nf(S.stats.modes.flug)} km`, 'davon in der Luft']);
     if (rec.length) add(2.2 + rec.length * .75, (c, t) => { back(c); const rows = tall ? rec.length : Math.ceil(rec.length / 2), gap = tall ? 270 : 300, y0 = (H - (rows - 1) * gap) / 2;
       rec.forEach(([a, b], i) => { const x = tall ? M : M + (i % 2) * (W / 2 - 40), y = y0 + (tall ? i : Math.floor(i / 2)) * gap, k = ease((t - .15 - i * .55) / .6); text(c, a, x + (1 - k) * 60, y, tall ? 150 : 140, {alpha: k, color: i % 2 ? '#58d3ff' : '#ffb13d'}); text(c, b, x + (1 - k) * 60, y + 62, 46, {font: TXT, weight: 400, alpha: k, max: tall ? W - 2 * M : W / 2 - 160, lines: 1}); }); });
@@ -219,14 +237,14 @@ export async function build({S, tracks, shapes, img, format, long, progress, com
     const mos = spread(S.photos.filter(p => p.thumb), 12), thumbs = (await Promise.all(mos.map(p => bitmap(img(p.thumb), 480).catch(() => null)))).filter(Boolean), cr = [...credits];
     add(5.5, (c, t, p) => {
       back(c); if (thumbs.length > 3) { const col = tall ? 3 : 6, q = W / col, n = Math.ceil(H / q) * col; for (let i = 0; i < n; i++) { c.save(); c.globalAlpha *= clamp((t - i * .05) * 3); cover(c, thumbs[i % thumbs.length], i % col * q + 4, Math.floor(i / col) * q + 4, q - 8, q - 8, 1.05); c.restore(); } c.fillStyle = '#060c1ec0'; c.fillRect(0, 0, W, H); }
-      sign(c, `Auf nach ${S.year + 1}!`, W / 2, H * .4, tall ? 130 : 140, {align: 'center', scale: pop((t - .5) / .5), max: W - 2 * M});
+      sign(c, one ? 'Schön war’s!' : kind === 'monat' ? 'Bis zum nächsten Mal!' : kind === 'vorschau' ? `Bis ${S.year + 1}!` : `Auf nach ${S.year + 1}!`, W / 2, H * .4, tall ? 130 : 140, {align: 'center', scale: pop((t - .5) / .5), max: W - 2 * M});
       text(c, `${cr.length ? `Bilder: ${cr.join('; ')} (Wikimedia Commons). ` : ''}Karte: OpenFreeMap, © OpenMapTiles, © OpenStreetMap-Mitwirkende. Relief: Mapzen/AWS. Wetter: Open-Meteo.com, CC BY 4.0.`, W / 2, H * (tall ? .74 : .72), cr.length > 14 ? 20 : 26, {font: TXT, weight: 400, color: SOFT, align: 'center', max: W - 2 * M, lines: 14, lh: 1.35, alpha: (t - .8) * 2});
     });
     tick('Fertig');
   } finally { atlas.close(); }
   let at = 0; for (const s of scenes) { s.at = at; at += s.dur - FADE; }
   const duration = at + FADE;
-  return {W, H, duration, scenes: scenes.length,
+  return {W, H, duration, scenes: scenes.length, maps: atlas.good,
     async ready(t) {
       for (const s of scenes) if (s.done && (s.at + s.dur < t - 1 || s.at > t + 9)) { s.load.free(); s.done = false; s.busy = null; }   // Speicher schonen
       const l = scenes.filter(s => s.load && s.at < t + 5 && s.at + s.dur > t); if (l.every(s => s.done)) return;

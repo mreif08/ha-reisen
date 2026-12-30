@@ -13,6 +13,7 @@ from aiohttp import ClientSession, web
 from .engine import Engine
 from .lookup import Lookup
 from .store import Store
+from .studio import FPS, Studio
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
@@ -53,6 +54,16 @@ def reply(data):
     return r
 
 
+def period(req):
+    """Zeitraum eines Films, wenn ?key=... angegeben ist."""
+    if "key" not in req.query:
+        return None
+    p = req.app["engine"].period(req.query["key"])
+    if not p:
+        raise web.HTTPNotFound()
+    return p
+
+
 @R.get("/")
 async def index(req):
     return web.FileResponse(STATIC / "index.html")
@@ -63,12 +74,12 @@ async def state(req):
     e = req.app["engine"]
     if not e.home:
         return web.json_response({"loading": True, "error": e.error})
-    return reply(e.build(*args(req)))
+    return reply(e.build(*args(req), period(req)))
 
 
 @R.get("/api/tracks")
 async def tracks(req):
-    return reply(req.app["engine"].tracks(*args(req)))
+    return reply(req.app["engine"].tracks(*args(req), period(req)))
 
 
 @R.get("/api/heat")
@@ -232,13 +243,66 @@ async def film(req):
 @R.delete(r"/api/film/{id:\d+}")
 async def film_delete(req):
     e, k = req.app["engine"], int(req.match_info["id"])
-    r = e.db.one("SELECT file FROM films WHERE id=?", k)
+    r = e.db.one("SELECT * FROM films WHERE id=?", k)
     if not r:
         raise web.HTTPNotFound()
-    e.db.run("DELETE FROM films WHERE id=?", k)
-    (FILM / r["file"]).unlink(missing_ok=True)
+    req.app["studio"].remove(r)
     e.rev += 1
     return web.json_response({"ok": True})
+
+
+@R.post("/api/studio")
+async def studio(req):
+    """{key} gibt einen Film in Auftrag"""
+    d, s = await req.json(), req.app["studio"]
+    p = req.app["engine"].period(str(d.get("key")))
+    if not p:
+        raise web.HTTPNotFound()
+    s.order(p["key"])
+    req.app["engine"].rev += 1
+    return web.json_response({"ok": True})
+
+
+@R.post("/api/musik")
+async def music(req):
+    """Musik für automatische Filme; leerer Inhalt entfernt sie."""
+    body = await req.read()
+    kind = "mp3" if body[:3] == b"ID3" or body[:1] == b"\xff" else "m4a" if body[4:8] == b"ftyp" else "ogg" if body[:4] == b"OggS" else "wav" if body[:4] == b"RIFF" else "flac" if body[:4] == b"fLaC" else None
+    if body and not kind:
+        raise web.HTTPUnsupportedMediaType()
+    for f in FILM.glob("musik.*"):
+        f.unlink()
+    if body:
+        (FILM / f"musik.{kind}").write_bytes(body)
+    req.app["engine"].rev += 1
+    return web.json_response({"ok": True})
+
+
+@R.route("*", r"/render/{token:[0-9a-f]{32}}/{what:auftrag|start|bild|ende}")
+async def render(req):
+    """Nur für den unsichtbaren Browser im selben Container."""
+    s, what = req.app["studio"], req.match_info["what"]
+    if req.remote != "127.0.0.1" or not s.job or not secrets.compare_digest(s.job["token"], req.match_info["token"]):
+        raise web.HTTPForbidden()
+    if what == "auftrag":
+        return web.json_response({"key": s.job["key"], "format": s.job["format"], "long": s.job["long"], "fps": FPS})
+    if what == "bild":
+        await s.frame(await req.read())
+    else:
+        d = await req.json()
+        if what == "start":
+            await s.begin(int(d["frames"]), bool(d.get("maps")))
+        else:
+            s.finish(d.get("error"))
+    return web.json_response({"ok": True})
+
+
+@R.get(r"/filme/{name:[0-9a-f]{16}\.jpg}")
+async def poster(req):
+    f = FILM / req.match_info["name"]
+    if not f.is_file():
+        raise web.HTTPNotFound()
+    return web.FileResponse(f, headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @R.get(r"/filme/{name:[0-9a-f]{16}\.(mp4|webm)}")
@@ -255,24 +319,23 @@ async def film_file(req):
 async def life(app):
     IMG.mkdir(parents=True, exist_ok=True)
     FILM.mkdir(exist_ok=True)
-    for f in FILM.glob("*.teil"):     # abgebrochene Uploads
+    for f in [*FILM.glob("*.teil"), *FILM.glob("*.rohfilm.mp4")]:     # abgebrochene Uploads
         f.unlink()
     f = DATA / "options.json"
     options = json.loads(f.read_text()) if f.exists() else {}
     async with ClientSession() as s:
         app["engine"] = Engine(Store(DATA / "reisen.db"), Lookup(s, IMG), s, options,
                                os.environ.get("HA_API", "http://supervisor/core/api"), os.environ.get("SUPERVISOR_TOKEN", ""))
-        task = asyncio.create_task(app["engine"].loop())
+        app["studio"] = app["engine"].studio = Studio(app["engine"].db, app["engine"], FILM, options)
+        tasks = [asyncio.create_task(app["engine"].loop()), asyncio.create_task(app["studio"].loop())]
         yield
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def make():
-    app = web.Application(middlewares=[guard], client_max_size=15 * 1024 * 1024)
+    app = web.Application(middlewares=[guard], client_max_size=25 * 1024 * 1024)
     app.add_routes(R)
     app.router.add_static("/static", STATIC)
     app.cleanup_ctx.append(life)
