@@ -405,6 +405,18 @@ class Engine:
                     cells[(round((p[0] + (q[0] - p[0]) * k / n) / 0.002), round((p[1] + (q[1] - p[1]) * k / n) / 0.0013))].add((d, m["start"]))
         return [[round(x * 0.002, 4), round(y * 0.0013, 4), len(v)] for (x, y), v in cells.items()]
 
+    def log_status(self):
+        """Nur Anzahlen, keine Orte oder Koordinaten."""
+        c = lambda sql: self.db.one("SELECT count(*) n FROM " + sql)["n"]
+        try:
+            b = self.build(self.day(time.time()).year, "alle") if self.home else None
+        except Exception:
+            LOG.exception("Auswertung fehlgeschlagen")
+            return
+        LOG.info("Status: %s, %d Personen, %d Punkte, %d Aufenthalte, %d Fahrten, %d Reisen, %d km; Orte %d von %d nachgeschlagen, %d Städte (%d mit Bild), %d Sehenswürdigkeiten",
+                 "Vorschau" if self.preview else "läuft", len(self.people), c("points"), c("stays"), c("moves"), len(b["trips"]) if b else 0, b["stats"]["km"] if b else 0,
+                 c("places WHERE done=1"), c("places"), c("towns"), c("towns WHERE img IS NOT NULL"), c("places WHERE kind='sehenswert'"))
+
     async def loop(self):
         n = 0
         while True:
@@ -417,6 +429,8 @@ class Engine:
                 self.error = str(e) or type(e).__name__
             else:
                 await self.lookup_some()
+            if n % 60 == 0 or (n < 60 and n % 5 == 0):
+                self.log_status()
             n += 1
             pending = self.db.one("SELECT 1 x FROM places WHERE done=0 AND retry<?", time.time())
             await asyncio.sleep(3 if pending and not self.error else 60)
