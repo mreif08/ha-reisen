@@ -86,6 +86,7 @@ const VIEW = {
       ${S.preview ? `<p class="notice">Das ist eine Vorschau mit den letzten Tagen. Zum Start wird sie geleert und alles zählt ab null.</p>` : ''}
       ${S.error ? `<p class="notice">Home Assistant antwortet gerade nicht. Gezeigt wird der letzte Stand.</p>` : ''}
       ${S.questions.map(question).join('')}
+      ${S.hosts.map(hostCard).join('')}
       ${(S.asks || []).map(askCard).join('')}
       ${S.studio?.job || S.studio?.waiting ? `<section class="notice">${jobLine()}</section>` : ''}
       ${S.clips.filter(f => S.now - f.created < 5 * 86400).slice(0, 1).map(f => `<section><div class="head"><h2>Neuer Film</h2><a class="link" href="#rueckblick">Alle Filme</a></div><div class="clips solo">${clipCard(f)}</div></section>`).join('')}
@@ -100,9 +101,9 @@ const VIEW = {
       ${Object.entries(g).map(([d, l]) => `<section><h3 style="margin-bottom:8px">${d}</h3>${wall(l)}</section>`).join('') || '<p class="empty">Noch keine Fotos in diesem Zeitraum.</p>'}`;
   },
   sammlung() {
-    const tabs = {abzeichen: 'Abzeichen', ...(S.kids.length ? {male: 'Erste Male'} : {}), karte: 'Rubbelkarte'};
+    const tabs = {abzeichen: 'Abzeichen', ...(S.kids.length ? {male: 'Erste Male'} : {}), notizen: 'Notizbuch', karte: 'Rubbelkarte'};
     if (!tabs[part]) part = 'abzeichen';
-    return `<div class="chips">${Object.entries(tabs).map(([k, v]) => `<button data-part="${k}" aria-pressed="${k === part}">${v}</button>`).join('')}</div>${{abzeichen: badgeView, male: firstsView, karte: VIEW.laender}[part]()}`;
+    return `<div class="chips">${Object.entries(tabs).map(([k, v]) => `<button data-part="${k}" aria-pressed="${k === part}">${v}</button>`).join('')}</div>${{abzeichen: badgeView, male: firstsView, notizen: notesView, karte: VIEW.laender}[part]()}`;
   },
   orte() {
     const f = {alle: 'Highlights', stadt: 'Städte', sehenswert: 'Sehenswertes', alltag: 'Alltag', ort: 'Weitere Halte', weg: 'Ausgeblendet'};
@@ -283,6 +284,34 @@ function firstsView() {
     ${sure.length ? `<section><h2>Festgehalten</h2><div class="firsts">${sure.map(card).join('')}</div></section>` : ''}
     ${l.length ? '' : '<p class="empty">Noch nichts. Vorschläge kommen, sobald die Kinder irgendwo dabei waren.</p>'}`;
 }
+const span2 = n => n.von ? n.bis && n.bis !== n.von ? `${dm(noon(n.von))} bis ${dm(noon(n.bis))} ${n.bis.slice(0, 4)}` : `${dm(noon(n.von))} ${n.von.slice(0, 4)}` : '';
+function notesView() {
+  const card = n => `<li><div><b>${esc(n.kind === 'person' ? [n.name, n.rel && (n.name ? `(${n.rel})` : n.rel)].filter(Boolean).join(' ') || n.text : n.text)}</b><br><span class="small soft">${[n.where && (n.kind === 'person' ? 'wohnt in ' : '') + n.where, n.kind === 'person' && n.text && (n.name || n.rel) ? `„${n.text}“` : '', span2(n)].filter(Boolean).map(esc).join(', ') || 'überall'}</span></div><button class="link" data-note="${n.id}">Ändern</button></li>`;
+  return `<section class="lead"><h1>Notizbuch</h1><p>Was ihr hier eintragt, macht aus Fotos kleine Geschichten: wer wo wohnt, was ein Ort bedeutet, welcher Anlass es war.</p><div class="row"><button class="btn main" data-note="person">Person</button><button class="btn" data-note="ort">Ort</button><button class="btn" data-note="anlass">Anlass</button></div></section>
+    ${S.notes.length ? `<ul class="modes">${S.notes.map(card).join('')}</ul>` : '<p class="empty">Noch leer. Beispiel: In Bamberg wohnt „Oma Inge“, die Großmutter der Kinder.</p>'}`;
+}
+function editNote(ref, where) {
+  const n = S.notes.find(x => String(x.id) === String(ref)) || {kind: ref, place: where}, k = n.kind, d = $('#sheet'); d.className = '';
+  const towns = S.places.filter(p => p.kind === 'stadt'), rest = S.places.filter(p => p.kind !== 'stadt' && !p.hidden), opt = p => `<option value="${p.id}" ${p.id === n.place ? 'selected' : ''}>${esc(p.name)}${p.kind !== 'stadt' && p.town && p.town !== p.name ? ', ' + esc(p.town) : ''}</option>`;
+  const lost = n.place && !S.places.some(p => p.id === n.place) ? `<option value="${n.place}" selected>${esc(n.where || 'Bisheriger Ort')}</option>` : '';
+  d.innerHTML = `<button class="x" aria-label="Schließen">×</button><div class="body" style="padding-top:28px"><h2>${{person: 'Wer wohnt dort?', ort: 'Was ist besonders an dem Ort?', anlass: 'Welcher Anlass?'}[k]}</h2>
+    ${k === 'person' ? `<label>So nennt ihr sie oder ihn<input type="text" data-n maxlength="60" value="${esc(n.name)}" placeholder="Uroma Erna"></label>
+      <label>Für die Kinder ist das<select data-r><option value="">Keine Angabe</option>${S.relations.map(r => `<option ${r === n.rel ? 'selected' : ''}>${r}</option>`).join('')}</select></label>` : ''}
+    <label>${k === 'anlass' ? 'Wo? (optional)' : 'Wo?'}<select data-w>${k === 'anlass' ? '<option value="">Überall</option>' : ''}${lost}<optgroup label="Orte">${towns.map(opt).join('')}</optgroup><optgroup label="Genaue Stelle">${rest.map(opt).join('')}</optgroup></select></label>
+    ${k === 'anlass' ? `<label>Von<input type="date" data-a value="${n.von || iso(S.now)}"></label><label>Bis<input type="date" data-b value="${n.bis || n.von || iso(S.now)}"></label>` : ''}
+    <label>${{person: 'Eigener Satz (optional)', ort: 'Satz fürs Foto', anlass: 'Satz fürs Foto'}[k]}<input type="text" data-t maxlength="140" value="${esc(n.text)}" placeholder="${{person: 'Kaffeeklatsch bei Uroma', ort: 'Hier haben wir uns verlobt', anlass: 'Uromas 90. Geburtstag'}[k]}"></label>
+    <div class="row"><button class="btn main" data-save>Speichern</button>${n.id ? '<button class="link" data-rm>Löschen</button>' : ''}</div><p class="small" role="status"></p></div>`;
+  const v = x => d.querySelector(`[data-${x}]`)?.value || null; d.querySelector('.x').onclick = () => d.close();
+  d.querySelector('[data-save]').onclick = async () => {
+    if (k === 'person' ? !(v('n') || v('r') || v('t')) : !v('t')) return say(d, k === 'person' ? 'Tragt einen Namen ein oder wählt, wer es ist.' : 'Schreibt einen kurzen Satz.');
+    if (k !== 'anlass' && !v('w')) return say(d, 'Wählt einen Ort.');
+    if (k === 'anlass' && v('b') < v('a')) return say(d, 'Das Ende liegt vor dem Anfang.');
+    try { await api('notiz', {method: 'POST', body: JSON.stringify({id: n.id, kind: k, place: v('w'), name: v('n'), rel: v('r'), text: v('t'), von: v('a'), bis: v('b')})}); await reload(); d.close(); } catch { say(d, 'Nicht gespeichert. Prüft die Verbindung.'); }
+  };
+  const rm = d.querySelector('[data-rm]'); if (rm) rm.onclick = async () => { if (rm.textContent === 'Löschen') { rm.textContent = 'Wirklich löschen?'; return; } try { await api('notiz/' + n.id, {method: 'DELETE'}); await reload(); d.close(); } catch { say(d, 'Nicht gelöscht. Prüft die Verbindung.'); } };
+  if (!d.open) d.showModal(); d.scrollTop = 0;
+}
+const hostCard = h => `<section class="notice ask"><p><b>${plural(h.nights, 'Nacht', 'Nächte')} in ${esc(h.city || h.name)}</b>: Bei wem wart ihr? Mit einem Eintrag bekommen eure Fotos passende Texte.</p><div class="row"><button class="btn main" data-note="person" data-where="${h.town || h.place}">Person eintragen</button><button class="btn" data-note="ort" data-where="${h.place}">Etwas anderes</button><button class="link" data-nonote="${h.place}">Nichts Besonderes</button></div></section>`;
 function newFirst() {
   const d = $('#sheet'); d.className = '';
   d.innerHTML = `<button class="x" aria-label="Schließen">×</button><div class="body" style="padding-top:28px"><h2>Erstes Mal eintragen</h2>
@@ -348,10 +377,13 @@ function openPhoto(id) {
     d.innerHTML = `<button class="x" aria-label="Schließen">×</button><img class="full" src="${img(f.file)}" alt=""><div class="body">
       <p>${p ? sign(p) + ' ' : ''}${f.ts ? D(f.ts, {weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit'}) : ''}</p>
       <div class="row"><button class="btn" data-prev ${i ? '' : 'disabled'}>Zurück</button><button class="btn" data-next ${i < all.length - 1 ? '' : 'disabled'}>Weiter</button><button class="btn" data-star aria-pressed="${!!f.star}">${f.star ? 'Ist Titelbild' : 'Als Titelbild'}</button></div>
+      <label>Text im Film<input type="text" data-cap maxlength="140" value="${esc(f.text)}" placeholder="Ohne Text"></label><div class="row"><button class="btn" data-capsave>Text speichern</button>${f.caption != null ? '<button class="link" data-capauto>Vorschlag der App nehmen</button>' : ''}</div>
       <label>Gehört zu<select data-own><option value="frei" ${f.owner === 'frei' ? 'selected' : ''}>Unterwegs</option>${near.map(x => `<option value="${x.id}" ${x.id === f.owner ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}${near.some(x => x.id === f.owner) || f.owner === 'frei' ? '' : `<option value="${f.owner}" selected>Diese Reise</option>`}</select></label>
       <div><button class="link" data-del="${f.id}">Löschen</button></div><p class="small" role="status"></p></div>`;
     d.querySelector('.x').onclick = () => d.close();
     d.querySelector('[data-prev]').onclick = () => { i--; show(); }; d.querySelector('[data-next]').onclick = () => { i++; show(); };
+    d.querySelector('[data-capsave]').onclick = () => { const s = d.querySelector('[data-cap]').value.trim(), c = s === (f.auto || '') ? null : s; post(d, {id: 'photo:' + f.id, caption: c}, () => { f.caption = c; f.text = c ?? f.auto; show(); say(d, 'Text gespeichert.'); }); };
+    const ca = d.querySelector('[data-capauto]'); if (ca) ca.onclick = () => post(d, {id: 'photo:' + f.id, caption: null}, () => { f.caption = null; f.text = f.auto; show(); });
     d.querySelector('[data-star]').onclick = () => post(d, {id: 'photo:' + f.id, star: !f.star}, () => { f.star = !f.star; show(); });
     d.querySelector('[data-own]').onchange = e => { const o = e.target.value; post(d, {id: 'photo:' + f.id, owner: o}, () => { f.owner = o; show(); }); };
     d.querySelector('[data-del]').onclick = async e => {
@@ -425,6 +457,7 @@ function openPlace(id) {
     <div class="row"><label class="btn main" style="display:inline-flex;align-items:center;cursor:pointer">Foto hinzufügen<input type="file" accept="image/*" multiple hidden></label><button class="btn" data-go>Auf der Karte zeigen</button></div>
     ${p.id.startsWith('place:') ? `${p.nearby.length ? `<label>Was habt ihr hier besucht?<select data-sight><option value="">Bitte wählen</option>${p.nearby.map(n => `<option ${n === p.name ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : ''}
     <label>Name<input type="text" data-name maxlength="80" value="${esc(p.name)}"></label>
+    <div class="row"><button class="btn" data-note="person" data-where="${id}">Hier wohnt jemand</button><button class="btn" data-note="ort" data-where="${id}">Notiz zum Ort</button></div>
     <label>Art<select data-kind>${Object.entries(KINDS).map(([k, n]) => `<option value="${k}" ${k === p.kind ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <div class="row"><button class="btn main" data-save>Speichern</button><button class="btn" data-hide>${p.hidden ? 'Wieder einblenden' : 'Ausblenden'}</button></div>` : ''}
     <p class="small" role="status"></p></div>`;
@@ -468,10 +501,12 @@ function wire(d, id, again) {
   };
 }
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-who],[data-place],[data-filter],[data-year],[data-edit],[data-fly],[data-photo],[data-part],[data-child],[data-kid],[data-ask],[data-first],[data-newfirst],[data-film],[data-filmdel],[data-clip],[data-make],[data-nomusic],[data-yes],[data-later],[data-never],[data-goto]'); if (!b) return;
+  const b = e.target.closest('[data-who],[data-place],[data-filter],[data-year],[data-edit],[data-fly],[data-photo],[data-part],[data-child],[data-kid],[data-ask],[data-first],[data-newfirst],[data-film],[data-filmdel],[data-clip],[data-make],[data-nomusic],[data-yes],[data-later],[data-never],[data-goto],[data-note],[data-nonote]'); if (!b) return;
   const x = b.dataset;
   if (x.kid) { const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); b.classList.remove('open'); send({id: x.ref, kid: x.kid, present: on}); return; }
-  if (b.closest('dialog')) return;
+  if (b.closest('dialog') && !x.note) return;
+  if (x.note) { if (b.closest('dialog')) $('#sheet').close(); editNote(x.note, x.where); return; }
+  if (x.nonote) { b.disabled = true; api('notiz', {method: 'POST', body: JSON.stringify({kind: 'nix', place: x.nonote})}).then(reload); return; }
   if (x.clip) openClip(+x.clip);
   else if (x.make !== undefined) checkFilm(x.make || $('[data-period]').value);
   else if (x.yes) { b.disabled = true; makeFilm(x.yes); }

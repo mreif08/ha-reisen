@@ -14,6 +14,7 @@ from .engine import Engine
 from .lookup import Lookup
 from .store import Store
 from .studio import FPS, Studio
+from .texte import RELATIONS
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
@@ -125,6 +126,8 @@ async def edit(req):
         k = int(ident[6:])
         if d.get("owner") and OWNER.match(d["owner"]):
             e.db.run("UPDATE photos SET owner=? WHERE id=?", d["owner"], k)
+        if "caption" in d:             # null = Vorschlag der App, leer = ohne Text
+            e.db.run("UPDATE photos SET caption=? WHERE id=?", None if d["caption"] is None else str(d["caption"]).strip()[:140], k)
         if "star" in d:
             e.db.run("UPDATE photos SET star=? WHERE id=?", int(time.time()) if d["star"] else 0, k)
     elif not OWNER.match(ident):
@@ -145,6 +148,37 @@ async def edit(req):
             e.db.run("UPDATE places SET user_kind=? WHERE id=?", d["kind"], k)
         if "hidden" in d:
             e.db.run("UPDATE places SET hidden=? WHERE id=?", int(bool(d["hidden"])), k)
+    e.rev += 1
+    return web.json_response({"ok": True})
+
+
+@R.post("/api/notiz")
+async def note(req):
+    """{id?, place?, kind: person|ort|anlass|nix, name?, rel?, text?, von?, bis?}"""
+    e, d = req.app["engine"], await req.json()
+    text = lambda k, n=140: (str(d.get(k) or "").strip()[:n] or None)
+    place, kind, rel = text("place"), d.get("kind"), text("rel")
+    try:
+        von, bis = (date.fromisoformat(d[k]).isoformat() if d.get(k) else None for k in ("von", "bis"))
+    except (TypeError, ValueError):
+        raise web.HTTPBadRequest()
+    if kind not in ("person", "ort", "anlass", "nix") or (place and not re.fullmatch(r"(place|town):\d+", place)) or (rel and rel not in RELATIONS):
+        raise web.HTTPBadRequest()
+    if kind == "person" and not (place and (text("name") or rel or text("text"))) or kind == "ort" and not (place and text("text")) or kind == "anlass" and not (text("text") and von) or kind == "nix" and not place:
+        raise web.HTTPBadRequest()
+    row = (place, kind, text("name", 60), rel, text("text"), von, bis or (von if kind == "anlass" else None))
+    if d.get("id"):
+        e.db.run("UPDATE notes SET place=?, kind=?, name=?, rel=?, text=?, von=?, bis=? WHERE id=?", *row, int(d["id"]))
+    else:
+        e.db.run("INSERT INTO notes(place,kind,name,rel,text,von,bis) VALUES(?,?,?,?,?,?,?)", *row)
+    e.rev += 1
+    return web.json_response({"ok": True})
+
+
+@R.delete(r"/api/notiz/{id:\d+}")
+async def note_delete(req):
+    e = req.app["engine"]
+    e.db.run("DELETE FROM notes WHERE id=?", int(req.match_info["id"]))
     e.rev += 1
     return web.json_response({"ok": True})
 

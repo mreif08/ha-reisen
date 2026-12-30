@@ -17,10 +17,11 @@ CREATE TABLE IF NOT EXISTS weather(day TEXT, lat REAL, lon REAL, final INT, data
 CREATE TABLE IF NOT EXISTS kids(kind TEXT, ref INT, start REAL, child TEXT, val INT);
 CREATE TABLE IF NOT EXISTS films(id INTEGER PRIMARY KEY, file TEXT, name TEXT, year INT, size INT, created REAL);
 CREATE TABLE IF NOT EXISTS filmwunsch(key TEXT PRIMARY KEY, answer TEXT, until REAL, pushed REAL);
+CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, place TEXT, kind TEXT, name TEXT, rel TEXT, text TEXT, von TEXT, bis TEXT);
 CREATE TABLE IF NOT EXISTS firsts(key TEXT PRIMARY KEY, child TEXT, title TEXT, ts REAL, owner TEXT, status TEXT);
 """
 
-COLUMNS = {"photos": {"ts": "REAL", "lon": "REAL", "lat": "REAL", "thumb": "TEXT", "src": "TEXT", "star": "INT DEFAULT 0"},
+COLUMNS = {"photos": {"ts": "REAL", "lon": "REAL", "lat": "REAL", "thumb": "TEXT", "src": "TEXT", "star": "INT DEFAULT 0", "caption": "TEXT"},
            "towns": {"county": "TEXT"},
            "films": {"key": "TEXT", "sig": "TEXT", "label": "TEXT", "poster": "TEXT", "hidden": "INT DEFAULT 0", "start": "REAL", "secs": "REAL",
                      "fmt": "TEXT", "alt": "TEXT", "alt_size": "INT", "outname": "TEXT", "exported": "TEXT"}}

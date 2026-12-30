@@ -50,6 +50,13 @@ class Studio:
                  self.db.all("SELECT id, star, owner FROM photos WHERE ts>=? AND ts<? ORDER BY id", a, b),
                  self.db.all("SELECT key, title FROM firsts WHERE status='ja' AND ts>=? AND ts<? ORDER BY key", a, b),
                  self.db.all("SELECT title FROM trips WHERE title IS NOT NULL AND start>=? AND start<? ORDER BY start", a, b)]
+        said = self.db.all("SELECT id, caption FROM photos WHERE caption IS NOT NULL AND ts>=? AND ts<? ORDER BY id", a, b)
+        here = {x for r in self.db.all("SELECT DISTINCT p.id, p.town FROM stays s JOIN places p ON p.id=s.place WHERE s.end>=? AND s.start<?", a, b) for x in (f"place:{r['id']}", f"town:{r['town']}")}
+        lo, hi = self.e.day(p["a"]).isoformat(), self.e.day(p["b"] - 1).isoformat()
+        notes = [n for n in self.db.all("SELECT * FROM notes WHERE kind != 'nix' ORDER BY id")
+                 if (n["place"] in here or not n["place"]) and not (n["von"] and n["von"] > hi) and not (n["bis"] and n["bis"] < lo)]
+        if said or notes:
+            parts.append([said, notes])
         return hashlib.sha1(json.dumps(parts).encode()).hexdigest()[:16]
 
     def due(self, now=None):
@@ -352,6 +359,10 @@ class Studio:
             poster.unlink(missing_ok=True)
 
     def plot(self, r, kind):
+        p = self.e.period(r["key"]) if kind == "reise" else None
+        why = next((t["why"] for t in self.e.build(self.e.day(p["b"]).year, "alle", p)["trips"] if t.get("why")), None) if p else None
+        if why:
+            return f"{why}. " + self.plot({**r, "key": "x"}, kind)
         d = self.e.day(r["start"])
         return {"reise": f"Reisefilm, Beginn am {d.day}.{d.month}.{d.year}.", "monat": f"Alle Wege und Ausflüge im {r['label']}.", "jahr": f"Unser Reisejahr {r['label']}."}.get(kind, "Vorschaufilm der App Reisen.")
 

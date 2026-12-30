@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import extras, geo
+from . import extras, geo, texte
 
 LOG = logging.getLogger("reisen")
 PREVIEW_DAYS = 10
@@ -263,7 +263,7 @@ class Engine:
         """Alle Fotos je Zuordnung; Titelbilder zuerst, sonst die neuesten."""
         d = defaultdict(list)
         for r in self.db.all("SELECT * FROM photos ORDER BY star DESC, id DESC"):
-            d[r["owner"]].append({k: r[k] for k in ("id", "file", "thumb", "ts", "lon", "lat", "owner", "star")})
+            d[r["owner"]].append({k: r[k] for k in ("id", "file", "thumb", "ts", "lon", "lat", "owner", "star", "caption")})
         return d
 
     def gather(self, sel, per, places):
@@ -325,6 +325,7 @@ class Engine:
         regions = {"states": sorted({t["state"] for t in tv if t["country"] == "DE" and t["state"]}), "countries": sorted({t["country"] for t in tv if t["country"]})}
         names = {t["country"]: t["country_name"] for t in tv}
 
+        self.caption(journeys, out, photos, a, b)
         km = Counter()
         months, days = Counter(), defaultdict(float)
         for m in moves:
@@ -342,6 +343,7 @@ class Engine:
             "films": [{"id": f["id"], "file": f["file"], "name": f["name"], "mb": max(1, round(f["size"] / 1e6))} for f in self.db.all("SELECT * FROM films WHERE year=? AND key IS NULL ORDER BY id DESC", year)],
             **(self.film_state(year) if not period else self.fresh(period)),
             "kids": [k["name"] for k in self.kids()], "firsts": self.firsts(), "questions": self.questions(journeys, out) if self.kids() else [],
+            "notes": self.notes(), "relations": list(texte.RELATIONS), "hosts": self.hosts(journeys, out),
             "photos": sorted((f for l in photos.values() for f in l if f["ts"] and a <= f["ts"] < b), key=lambda f: -f["ts"]), **self.collection(journeys),
             "home": self.home, "people": self.people, "who": who, "places": out, "trips": journeys, "regions": regions, "countryNames": names,
             "stats": {"km": round(sum(km.values())), "modes": {k: round(v) for k, v in km.items()}, "months": [round(months[i]) for i in range(1, 13)],
@@ -506,6 +508,83 @@ class Engine:
                 q += [{"id": v["id"], "title": p["name"], "start": v["start"], "kids": v["kids"]} for v in p["visits"]
                       if None in v["kids"].values() and not any(t["start"] <= v["start"] <= t["end"] for t in journeys)]
         return sorted(q, key=lambda x: -x["start"])[:3]
+
+    # ---------- Notizbuch und Bildtexte ----------
+    def notes(self):
+        """Einträge mit lesbarem Ort; Ortsnamen folgen Umbenennungen."""
+        out = []
+        for n in self.db.all("SELECT * FROM notes WHERE kind != 'nix' ORDER BY id DESC"):
+            where = None
+            if n["place"]:
+                t, i = n["place"].split(":")
+                r = self.db.one("SELECT coalesce(user_name, name) name FROM places WHERE id=?" if t == "place" else "SELECT name FROM towns WHERE id=?", int(i))
+                where = r and r["name"]
+            out.append({**n, "where": where})
+        return out
+
+    def notes_for(self, notes, pid, tid, day):
+        """Passende Einträge, der genaueste zuerst: Ort vor Stadt vor 'überall'."""
+        d, hit = day.isoformat(), []
+        for n in notes:
+            if (n["von"] and d < n["von"]) or (n["bis"] and d > n["bis"]):
+                continue
+            rank = 0 if pid and n["place"] == f"place:{pid}" else 1 if tid and n["place"] == f"town:{tid}" else 2 if not n["place"] and n["von"] else None
+            if rank is not None:
+                hit.append((rank, n))
+        return [n for _, n in sorted(hit, key=lambda x: x[0])]
+
+    def hosts(self, journeys, places):
+        """Übernachtungsorte, zu denen das Notizbuch noch nichts weiß (höchstens eine Frage)."""
+        known = {r["place"] for r in self.db.all("SELECT place FROM notes WHERE place IS NOT NULL")}
+        by = {p["id"]: p for p in places}
+        for t in journeys:
+            for a, b, pid in t["stays"]:
+                p = by.get(pid)
+                if not p or p["kind"] != "ort" or not self.nights(a, b) or pid in known:
+                    continue
+                r = self.db.one("SELECT town FROM places WHERE id=?", int(pid[6:]))
+                if r and f"town:{r['town']}" in known:
+                    continue
+                return [{"place": pid, "town": r and r["town"] and f"town:{r['town']}", "name": p["name"], "city": p["town"], "nights": self.nights(a, b)}]
+        return []
+
+    def caption(self, journeys, places, photos, a, b):
+        """Schreibt jedem Foto seinen Text ('text') und den Vorschlag der App ('auto')."""
+        shots = sorted((f for l in photos.values() for f in l if f["ts"] and a <= f["ts"] < b), key=lambda f: f["ts"])
+        notes, kids, towns = self.notes(), self.kids(), {t["name"]: t for t in self.db.all("SELECT * FROM towns")}
+        raw = {f"place:{p['id']}": p for p in self.db.all("SELECT * FROM places")}
+        by, ctx = {p["id"]: p for p in places}, []
+        sure = [f for f in self.firsts() if f["sure"]] if kids and shots else []
+        for t in journeys:       # Anlass der Reise für die Filmkarte
+            t["why"] = next((x for s in t["stays"] for n in self.notes_for(notes, int(s[2][6:]), raw[s[2]]["town"], self.day(s[0]))
+                             if (x := n["text"] if n["kind"] == "anlass" else f"Zu Besuch bei {texte.host(n)}" if n["kind"] == "person" and texte.host(n) else None)), None)
+        arrived = set()
+        for f in shots:
+            t = next((t for t in journeys if t["start"] - 1800 <= f["ts"] <= t["end"] + 1800), None)
+            day, hour = self.day(f["ts"]), datetime.fromtimestamp(f["ts"], self.tz).hour
+            p, r = by.get(f["owner"]), raw.get(f["owner"])
+            tid = r["town"] if r else int(f["owner"][5:]) if f["owner"].startswith("town:") else None
+            town = next((x["name"] for x in towns.values() if x["id"] == tid), None)
+            v = next((v for v in (p or {}).get("visits", []) if v["start"] - 1800 <= f["ts"] <= v["end"] + 1800), None)
+            on = [k for k, yes in (v.get("kids") if v and v.get("kids") else t["kids"] if t else {}).items() if yes]
+            first = {}
+            for x in sure:
+                if self.day(x["ts"]) == day and x["owner"] in (f["owner"], f"town:{tid}", t and t["id"]):
+                    first.setdefault(x["title"], []).append(x["child"])
+            group = t["id"] if t else f"{day.year}-{day.month}"
+            here = [s[0] for s in t["stays"] if by.get(s[2]) and raw[s[2]]["town"] == tid] if t and tid else []
+            new = bool(here and f["ts"] - min(here) < 12 * 3600 and (group, town) not in arrived and town in t["towns"][:2])
+            arrived.add((group, town))
+            before = t and not town and t["towns"] and f["ts"] < min((s[0] for s in t["stays"] if by.get(s[2]) and by[s[2]]["town"] == t["towns"][0]), default=0)
+            year = [x for x in (p or {}).get("visits", []) if self.day(x["start"]).year == day.year and x["start"] <= f["ts"]]
+            ctx.append({"id": f["id"], "group": group, "town": town, "place": p and p["name"], "kind": p and p["kind"], "about": p and p["text"], "born": kids, "kids": on, "day": day, "hour": hour,
+                        "notes": self.notes_for(notes, r and r["id"], tid, day), "firsts": [{"title": k, "kids": c} for k, c in first.items()], "visit_no": len(year),
+                        "arrival": new, "last": bool(t and not t["open"] and t["nights"] and day == self.day(t["end"])), "heading": t["towns"][0] if before else None,
+                        "weather": next((d["weather"] for d in t["days"] if d["day"] == day.isoformat()), None) if t else None})
+        auto = texte.assign(ctx)
+        for f in shots:
+            f["auto"] = auto.get(f["id"])
+            f["text"] = f["auto"] if f["caption"] is None else f["caption"] or None      # leer = bewusst ohne Text
 
     # ---------- Wetter ----------
     def trip_days(self, t):

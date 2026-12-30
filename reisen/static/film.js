@@ -48,6 +48,19 @@ function shade(c, W, H, top = .3, bottom = .45) {
   for (const [y, h, a, b] of [[0, H * top, .72, 0], [H * (1 - bottom), H * bottom, 0, .82]]) { if (!h) continue; const g = c.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, `rgba(6,12,30,${a})`); g.addColorStop(1, `rgba(6,12,30,${b})`); c.fillStyle = g; c.fillRect(0, y, W, h); }
 }
 
+// Bildunterschrift: Schild, Text und Datum stapeln sich von unten nach oben
+function caption(c, W, H, M, t, {label, line, foot}) {
+  const tall = H > W; let y = H - (tall ? 100 : 48);
+  if (foot) text(c, foot, M, y, tall ? 42 : 40, {font: TXT, weight: 400, alpha: (t - .5) * 3, max: W - 2 * M, lines: 1});
+  y -= tall ? 72 : 62;
+  if (line) {
+    const size = tall ? 74 : 70; c.save(); c.font = `600 ${size}px ${CON}`; let n = 1, l = ''; for (const w of line.split(/\s+/)) { const q = l ? l + ' ' + w : w; if (l && c.measureText(q).width > W - 2 * M) { n++; l = w; } else l = q; } c.restore(); n = Math.min(n, 3);
+    c.save(); c.shadowColor = '#000b'; c.shadowBlur = 18; text(c, line, M + (1 - ease((t - .25) / .5)) * 40, y - (n - 1) * size * 1.12, size, {max: W - 2 * M, lines: 3, alpha: (t - .25) * 3}); c.restore();
+    y -= n * size * 1.12 + 22;
+  }
+  if (label) sign(c, label.name, M, y - (tall ? 82 : 78), line ? 50 : 62, {kind: label.kind, scale: pop((t - .2) / .45), max: W - 2 * M});
+}
+
 async function bitmap(src, max = 1300) {
   const r = await fetch(src); if (!r.ok) throw new Error(src);
   const b = await r.blob(), full = await createImageBitmap(b), k = Math.min(1, max / Math.max(full.width, full.height));
@@ -160,7 +173,7 @@ export async function build({S, tracks, shapes, img, format, long, progress, com
         const s = await atlas.shot(fs.flatMap(f => f.geometry.coordinates)); let i = 0; const m = mapLoad(s);
         const paths = fs.map(f => { const n = f.geometry.coordinates.length, xy = s.to.slice(i, i + n); i += n; return {xy, air: f.properties.mode === 'flug'}; });
         const wx = t.days.map(d => d.weather).filter(w => w?.max != null), warm = wx.length ? Math.max(...wx.map(w => w.max)) : null;
-        const sub = [date(t.start) === date(t.end) ? date(t.start) : `${date(t.start)} bis ${date(t.end)}`, `${t.nights ? many(t.nights, 'Nacht', 'Nächte') + ', ' : ''}${nf(t.km)} km${warm != null ? `, bis ${Math.round(warm)} Grad`.replace('-', '−') : ''}`];
+        const sub = [date(t.start) === date(t.end) ? date(t.start) : `${date(t.start)} bis ${date(t.end)}`, `${t.nights ? many(t.nights, 'Nacht', 'Nächte') + ', ' : ''}${nf(t.km)} km${warm != null ? `, bis ${Math.round(warm)} Grad`.replace('-', '−') : ''}`]; if (t.why) sub.push(t.why);
         const stops = [...new Set(t.places)].map(placeOf).filter(p => p && p.kind === 'sehenswert' && !p.hidden).slice(0, tall ? 4 : 5);
         add(long ? 4.6 : 3.8, (c, tt, p) => {
           back(c); if (m.a.im) { const z = 1 + .05 * p; c.save(); c.translate(W / 2, H / 2); c.scale(z, z); c.translate(-W / 2, -H / 2); c.drawImage(m.a.im, 0, 0, W, H); lines(c, paths, io((p - .08) / .7), '#ffb13d', 8, p < .8); c.restore(); }
@@ -170,19 +183,18 @@ export async function build({S, tracks, shapes, img, format, long, progress, com
         }, m.load);
       }
       tick(t.title);
-      let pics = spread(t.photos, one ? 18 : long ? 5 : 2).map(f => ({src: img(f.file), label: placeOf(f.owner), ts: f.ts}));
+      let pics = spread(t.photos, one ? 18 : long ? 5 : 2).map(f => ({src: img(f.file), label: placeOf(f.owner), ts: f.ts, line: f.text}));
       if (!pics.length) { const seen = new Set(), fall = [...t.places.map(placeOf).filter(p => p?.img && p.kind === 'sehenswert' && !p.hidden), t].filter(x => x.img && !seen.has(x.img) && seen.add(x.img)).slice(0, one ? 5 : long ? 3 : 1); fall.forEach(note); pics = fall.map(x => ({src: img(x.img), label: x === t ? {name: t.title, kind: 'stadt'} : x})); }
       pics.forEach((f, k) => { const l = lazy(f.src); add(long ? 3 : 2.6, (c, tt, p) => {
-        photo(c, l.a.im, W, H, p, k % 2 ? -1 : 1); shade(c, W, H, 0, .3);
-        const named = f.label && !['ort', 'alltag'].includes(f.label.kind); if (named) sign(c, f.label.name, M, H - (tall ? 260 : 190), 66, {kind: f.label.kind, scale: pop((tt - .3) / .45), max: W - 2 * M});
-        const w = f.ts && t.days.find(d => date(noon(d.day)) === date(f.ts))?.weather; if (f.ts) text(c, `${date(f.ts, {weekday: 'long', day: 'numeric', month: 'long'})}${w?.max != null ? `, ${Math.round(w.max)} Grad`.replace('-', '−') : ''}`, M, H - (tall ? 100 : 48), 42, {font: TXT, weight: 400, alpha: (tt - .5) * 3});
+        photo(c, l.a.im, W, H, p, k % 2 ? -1 : 1); shade(c, W, H, 0, f.line || f.text ? .5 : .3);
+        const named = f.label && !['ort', 'alltag'].includes(f.label.kind) && pics[k - 1]?.label !== f.label;
+        const w = f.ts && t.days.find(d => date(noon(d.day)) === date(f.ts))?.weather; caption(c, W, H, M, tt, {label: named && f.label, line: f.line, foot: f.ts && `${date(f.ts, {weekday: 'long', day: 'numeric', month: 'long'})}${w?.max != null ? `, ${Math.round(w.max)} Grad`.replace('-', '−') : ''}`});
       }, l.load); });
     }
     // Ausflüge ohne Reise
     const inTrip = new Set(S.trips.flatMap(t => t.photos.map(p => p.id)));
     if (!one) spread(S.photos.filter(p => !inTrip.has(p.id)).sort((a, b) => a.ts - b.ts), kind === 'monat' ? 10 : long ? 8 : 3).forEach((f, k) => { const l = lazy(img(f.file)), p0 = placeOf(f.owner); add(long ? 3 : 2.6, (c, tt, p) => {
-      photo(c, l.a.im, W, H, p, k % 2 ? -1 : 1); shade(c, W, H, 0, .3); if (p0 && p0.kind !== 'ort') sign(c, p0.name, M, H - (tall ? 260 : 190), 66, {kind: p0.kind, scale: pop((tt - .3) / .45), max: W - 2 * M});
-      text(c, date(f.ts, {weekday: 'long', day: 'numeric', month: 'long'}), M, H - (tall ? 100 : 48), 42, {font: TXT, weight: 400, alpha: (tt - .5) * 3}); }, l.load); });
+      photo(c, l.a.im, W, H, p, k % 2 ? -1 : 1); shade(c, W, H, 0, f.line || f.text ? .5 : .3); caption(c, W, H, M, tt, {label: p0 && p0.kind !== 'ort' && p0, line: f.text, foot: date(f.ts, {weekday: 'long', day: 'numeric', month: 'long'})}); }, l.load); });
     // Schilderwald
     const seen = new Set(), names = S.places.filter(p => !p.hidden && ['stadt', 'sehenswert'].includes(p.kind) && !seen.has(p.name) && seen.add(p.name)).sort((a, b) => a.visits[0].start - b.visits[0].start);
     if (names.length > 1) {

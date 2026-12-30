@@ -23,6 +23,10 @@ Als Quelle dienen Personen mit Standort, zum Beispiel aus der Companion-App. Hom
 
 Unter **Fotos** beliebig viele Bilder auswählen. Aufnahmezeit und Standortverlauf ergeben den Ort; Bilder von zu Hause, doppelte und solche ohne Datum bleiben draußen. Sie werden im Browser verkleinert (rund 0,5 MB je Foto) und ohne Aufnahmedaten gespeichert.
 
+## Notizbuch und Bildtexte
+
+Unter **Sammlung → Notizbuch** steht, wer wo wohnt, was ein Ort bedeutet und welcher Anlass es war. Daraus sowie aus Ort, Wetter, Feiertagen, Geburtstagen und ersten Malen schreibt die App zu jedem Foto einen kurzen Text für den Film. Das geschieht nach festen Regeln in der App, ohne KI-Dienst. Jeder Text lässt sich am Foto ändern oder leeren.
+
 ## Filme
 
 Im **Rückblick** entsteht aus Wegen, Reisen, Fotos, ersten Malen und Abzeichen ein Film, hochkant oder quer, auf Wunsch mit eigener Musik. „Als Video speichern“ nimmt ihn in Echtzeit auf und legt ihn in der App ab.
